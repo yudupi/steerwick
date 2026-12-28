@@ -1,0 +1,3184 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Codex Headless",
+    "version": "1.8.0",
+    "description": "Codex with your ChatGPT subscription or local Ollama. For trusted owner access, run `npm run --silent token` in the project and paste the local token into **Authorize**. For a quota display use `npm run --silent token create dashboard` and copy only the token field. Visit [the local dashboard](/dashboard) for monitoring. Check GET /v1/capabilities for readiness. Never paste an OpenAI key or a ChatGPT credential. Use GET /v1/providers and GET /v1/models to choose a provider and model. GET /v1/session checks the OpenAI login only."
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "security": [
+    {
+      "localToken": []
+    }
+  ],
+  "paths": {
+    "/v1/monitor": {
+      "get": {
+        "operationId": "getMonitor",
+        "summary": "Read aggregate local run activity",
+        "description": "Read-only snapshot across clients in the current server process. Counts cover up to recentLimit retained in-memory runs, excluding deleted and restored records. Occupied slots include startup. Tokens sum only known turnUsage totals on finished turns. Use measuredTurns for coverage. No model or quota reads. Open [the dashboard](/dashboard) with a scoped app token.\n\nRequired local scope: monitor:read.",
+        "tags": [
+          "Discovery"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Monitor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Monitor"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": "monitor:read"
+      }
+    },
+    "/v1/capabilities": {
+      "get": {
+        "operationId": "getCapabilities",
+        "summary": "Check provider readiness and supported features",
+        "description": "Check the CLI, local providers and the maximum execution time. Starts no model turns.\n\nRequired local scope: discovery:read.",
+        "tags": [
+          "Discovery"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Capabilities",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Capabilities"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": "discovery:read"
+      }
+    },
+    "/v1/quota/history": {
+      "delete": {
+        "operationId": "deleteQuotaHistory",
+        "summary": "Clear adapter quota history for this installation",
+        "description": "Removes all stored quota samples across accounts, including legacy records. Future reads may add new readings. Does not reset your subscription.\n\nOwner token only.",
+        "tags": [
+          "Discovery"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Deleted"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": "owner"
+      },
+      "get": {
+        "operationId": "getQuotaHistory",
+        "summary": "Page through recorded OpenAI quota readings",
+        "description": "SQLite readings partitioned by the CLI account. Successful quota refreshes only, including unchanged readings. Retains the latest 43,200 samples across restarts. May verify the CLI login and remote subscription identity before returning history. Start with limit=10 and omit before. Copy nextBefore into before to fetch older entries until nextBefore is null.\n\nRequired local scope: quota:read.",
+        "tags": [
+          "Discovery"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "provider",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "openai"
+              ],
+              "default": "openai"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Exclusive cursor from nextBefore. Omit to start with the newest sample."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "QuotaHistory",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotaHistory"
+                },
+                "example": {
+                  "samples": [
+                    {
+                      "provider": "openai",
+                      "fetchedAt": "2026-01-01T12:00:00.000Z",
+                      "ordinaryUsageAllowed": true,
+                      "fiveHour": {
+                        "windowDurationMins": 300,
+                        "usedPercent": 35,
+                        "remainingPercent": 65,
+                        "resetsAt": "2026-01-01T15:00:00.000Z"
+                      },
+                      "weekly": {
+                        "windowDurationMins": 10080,
+                        "usedPercent": 20,
+                        "remainingPercent": 80,
+                        "resetsAt": "2026-01-05T12:00:00.000Z"
+                      }
+                    }
+                  ],
+                  "nextBefore": null
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": "quota:read"
+      }
+    },
+    "/v1/runs/{id}": {
+      "delete": {
+        "operationId": "deleteRun",
+        "summary": "Delete a finished run from adapter history",
+        "description": "Only a finished run belonging to this client can be deleted. CLI-managed threads are unaffected.\n\nRequired local scope: runs:delete. Runs and uploads belong to the calling client.",
+        "tags": [
+          "Runs"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "deleteLog",
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "description": "Also remove this run’s adapter activity log."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Deleted"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": "runs:delete"
+      },
+      "get": {
+        "operationId": "getRun",
+        "summary": "Check progress and read the final answer",
+        "description": "Required local scope: runs:read. Runs and uploads belong to the calling client.",
+        "tags": [
+          "Runs"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": "runs:read"
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "health",
+        "summary": "Check HTTP liveness",
+        "tags": [
+          "Discovery"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Health",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/v1/session": {
+      "get": {
+        "operationId": "getSession",
+        "summary": "Check ChatGPT authentication and included usage",
+        "description": "Required local scope: discovery:read.",
+        "tags": [
+          "Discovery"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": "discovery:read"
+      }
+    },
+    "/v1/quota": {
+      "get": {
+        "operationId": "getQuota",
+        "summary": "Read OpenAI Codex subscription quota",
+        "description": "The signed-in global CLI reads account/rateLimits/read without starting a turn. Apps share a snapshot for up to 60 seconds. Set refresh=true to request a fresh reading. The server also refreshes after OpenAI runs. Display remainingPercent, fetchedAt and local reset times. A null window means unavailable. Only OpenAI is supported.\n\nRequired local scope: quota:read.",
+        "tags": [
+          "Discovery"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "provider",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "openai"
+              ],
+              "default": "openai"
+            }
+          },
+          {
+            "in": "query",
+            "name": "refresh",
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "description": "Bypass the 60-second cache. Concurrent requests share one in-flight read."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Quota",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Quota"
+                },
+                "example": {
+                  "provider": "openai",
+                  "fetchedAt": "2026-01-01T12:00:00.000Z",
+                  "ordinaryUsageAllowed": true,
+                  "fiveHour": {
+                    "windowDurationMins": 300,
+                    "usedPercent": 35,
+                    "remainingPercent": 65,
+                    "resetsAt": "2026-01-01T15:00:00.000Z"
+                  },
+                  "weekly": {
+                    "windowDurationMins": 10080,
+                    "usedPercent": 20,
+                    "remainingPercent": 80,
+                    "resetsAt": "2026-01-05T12:00:00.000Z"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": "quota:read"
+      }
+    },
+    "/v1/quota/stream": {
+      "get": {
+        "operationId": "streamQuota",
+        "summary": "Follow OpenAI quota with server-sent events",
+        "description": "Use the SDK or curl -N with the local bearer header. Swagger UI buffers this open-ended response. Each connection receives a quota.snapshot and subsequent refreshes. One 60-second timer runs while clients are connected. OpenAI run completions and limit changes also trigger reads. Initial failures use HTTP status codes. Temporary quota.error events leave the stream open for retries. Changes of account or loss of authorization can close it. Reconnecting sends the current snapshot. Use history for prior readings.\n\nRequired local scope: quota:read.",
+        "tags": [
+          "Discovery"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "provider",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "openai"
+              ],
+              "default": "openai"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Named server-sent events. Each data field is a JSON QuotaEvent. Ignore keepalive comments.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "x-event-schema": {
+                  "$ref": "#/components/schemas/QuotaEvent"
+                },
+                "example": "event: quota.snapshot\ndata: {\"type\":\"quota.snapshot\",\"quota\":{\"provider\":\"openai\",\"fetchedAt\":\"2026-01-01T12:00:00.000Z\",\"ordinaryUsageAllowed\":true,\"fiveHour\":{\"windowDurationMins\":300,\"usedPercent\":35,\"remainingPercent\":65,\"resetsAt\":\"2026-01-01T15:00:00.000Z\"},\"weekly\":{\"windowDurationMins\":10080,\"usedPercent\":20,\"remainingPercent\":80,\"resetsAt\":\"2026-01-05T12:00:00.000Z\"}}}\n\nevent: quota.error\ndata: {\"type\":\"quota.error\",\"status\":502,\"error\":\"Quota refresh failed. Retrying while connected.\"}\n\n"
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": "quota:read"
+      }
+    },
+    "/v1/providers": {
+      "get": {
+        "operationId": "listProviders",
+        "summary": "List supported providers",
+        "description": "Provider IDs are stable even if a backend is offline. Check GET /v1/models with the desired provider for live availability.\n\nRequired local scope: discovery:read.",
+        "tags": [
+          "Discovery"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Providers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Providers"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": "discovery:read"
+      }
+    },
+    "/v1/models": {
+      "get": {
+        "operationId": "listModels",
+        "summary": "List OpenAI or local Ollama models and reasoning levels",
+        "description": "Choose openai (default) for the ChatGPT CLI picker or ollama for installed local tags. Only models with selectable=true can run. includeHidden adds internal OpenAI entries for diagnostics. Ollama must be running on 127.0.0.1:11434. Cloud models are excluded.\n\nRequired local scope: discovery:read.",
+        "tags": [
+          "Discovery"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "provider",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "openai",
+                "ollama"
+              ],
+              "default": "openai"
+            }
+          },
+          {
+            "in": "query",
+            "name": "includeHidden",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Models",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Models"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": "discovery:read"
+      }
+    },
+    "/v1/skills": {
+      "get": {
+        "operationId": "listSkills",
+        "summary": "Discover enabled skills for this workspace",
+        "description": "Required local scope: discovery:read.",
+        "tags": [
+          "Discovery"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Skills",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Skills"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": "discovery:read"
+      }
+    },
+    "/v1/integrations": {
+      "get": {
+        "operationId": "listIntegrations",
+        "summary": "Discover enabled plugins and callable apps",
+        "description": "Required local scope: discovery:read.",
+        "tags": [
+          "Discovery"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Integrations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Integrations"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": "discovery:read"
+      }
+    },
+    "/v1/uploads": {
+      "post": {
+        "operationId": "uploadFile",
+        "summary": "Upload a file for a run or steering message",
+        "description": "One file up to 8 MiB. UTF-8, PDF, DOCX, XLSX, PPTX, PNG, JPEG, WebP, GIF, WAV or MP3. Use the returned id as attachments[0].uploadId before expiresAt (default 15 minutes). Office and PDF inputs supply text only.\n\nRequired local scope: uploads:write. Runs and uploads belong to the calling client.",
+        "tags": [
+          "Discovery"
+        ],
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Upload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Upload"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": "uploads:write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                },
+                "required": [
+                  "file"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/uploads/{id}": {
+      "delete": {
+        "operationId": "deleteUpload",
+        "summary": "Remove a cached upload",
+        "description": "Required local scope: uploads:write. Runs and uploads belong to the calling client.",
+        "tags": [
+          "Discovery"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Deleted"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": "uploads:write"
+      }
+    },
+    "/v1/runs": {
+      "post": {
+        "operationId": "startRun",
+        "summary": "Start a new Codex turn",
+        "description": "**Choose a provider**\n\nNew runs default to `openai` (ChatGPT subscription). Choose `ollama` for local inference. Use `GET /v1/models?provider=ollama` for model IDs and efforts. Ollama runs disable connected app mentions and web search. Saved threads stay on their original provider.\n\n**Ollama context window**\n\nSet `contextWindow` in tokens for this request only. Omit for the usual 65,536 tokens or the smaller model limit. Values above `maxContextWindow` and OpenAI overrides return HTTP 400. For multipart, include it in `options`.\n\n**Attach files in one request**\n\nChoose `multipart/form-data` in the request body dropdown. Enter a prompt, select one or more files under **files**, and click **Execute**. No upload ID is needed. Set `waitSeconds` to 30 to wait up to 30 seconds for a response.\n\nOptional **options** accepts the JSON run settings except `prompt`, for example `{\"provider\":\"ollama\",\"model\":\"gemma4:12b\",\"effort\":\"None\",\"contextWindow\":131072}`. Use the **application/json** examples below as templates.\n\n**Reuse an upload with application/json**\n\n1. Send one file to `POST /v1/uploads` and copy the response `id`.\n2. Choose **Use an uploaded file** in Examples. Replace the sample UUID in `attachments[0].uploadId` with that `id`. Add one object per file.\n3. Click **Execute** before `expiresAt` (default 15 minutes after upload).\n\nOnly previously uploaded files need `uploadId`. Inline text and base64 attachments omit it. For a prompt alone, omit `attachments`.\n\nRuns are non-interactive unless you choose manual. For a test, check that GET /v1/session shows manualRequests=true, choose Manual approval test, set waitSeconds to 30, then Execute. Copy the run id to GET /v1/runs/{id}/requests. Check the full command before responding. Choose Decline for the first test. This uses one real Codex turn. Set persist to save a thread for continuation.\n\nRequired local scope: runs:create. Runs and uploads belong to the calling client.",
+        "tags": [
+          "Runs"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "waitSeconds",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 120,
+              "default": 0,
+              "description": "Wait up to this many seconds after start. Returns HTTP 200 for a terminal run within the wait or 202 for a run to poll."
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9._:-]+$"
+            },
+            "description": "Optional per-client key for one logical start. Reuse with identical JSON or multipart content for up to 24 hours in this server process. Different input returns 409. After restart check run state before retrying."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": "runs:create",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Start"
+              },
+              "examples": {
+                "bounded": {
+                  "summary": "Time-limited run",
+                  "value": {
+                    "prompt": "Write a one-line project summary.",
+                    "executionTimeoutSeconds": 120
+                  }
+                },
+                "standard": {
+                  "summary": "Non-interactive (default)",
+                  "value": {
+                    "prompt": "Summarize the attached file in one sentence.",
+                    "attachments": [
+                      {
+                        "name": "notes.txt",
+                        "text": "The API runs on localhost and supports live steering."
+                      }
+                    ],
+                    "effort": "Light"
+                  }
+                },
+                "upload": {
+                  "summary": "Use an uploaded file",
+                  "description": "Replace the sample UUID with the id returned by POST /v1/uploads.",
+                  "value": {
+                    "prompt": "Summarize the uploaded document in three bullet points.",
+                    "attachments": [
+                      {
+                        "uploadId": "123e4567-e89b-42d3-a456-426614174000"
+                      }
+                    ]
+                  }
+                },
+                "simple": {
+                  "summary": "Prompt only",
+                  "value": {
+                    "prompt": "Explain the purpose of this project in two sentences."
+                  }
+                },
+                "model": {
+                  "summary": "OpenAI — choose a model and effort",
+                  "description": "Choose a model ID and supported effort from GET /v1/models.",
+                  "value": {
+                    "prompt": "Review the error handling in this project.",
+                    "provider": "openai",
+                    "model": "gpt-6.3-astra",
+                    "effort": "High",
+                    "webSearch": "disabled"
+                  }
+                },
+                "ollama": {
+                  "summary": "Ollama — use the default local model",
+                  "value": {
+                    "provider": "ollama",
+                    "prompt": "Reply with the result of 16 + 27. Do not use tools."
+                  }
+                },
+                "localWindow": {
+                  "summary": "Ollama — override the context window",
+                  "description": "Check the chosen model’s maxContextWindow before submitting. A larger budget does not increase the Ollama runner’s configured capacity.",
+                  "value": {
+                    "provider": "ollama",
+                    "model": "gemma4:12b",
+                    "effort": "None",
+                    "contextWindow": 131072,
+                    "prompt": "Explain when a larger context window helps document analysis."
+                  }
+                },
+                "localModel": {
+                  "summary": "Ollama — select a local model and effort",
+                  "description": "Replace model and effort with values from GET /v1/models?provider=ollama.",
+                  "value": {
+                    "provider": "ollama",
+                    "model": "nemotron-3.5-bolt:e4b",
+                    "effort": "None",
+                    "prompt": "Explain how a hash map handles collisions in two sentences."
+                  }
+                },
+                "plan": {
+                  "summary": "Plan a change and save the thread",
+                  "value": {
+                    "prompt": "Plan how to add integration tests for this project.",
+                    "mode": "plan",
+                    "persist": true
+                  }
+                },
+                "structured": {
+                  "summary": "Return structured JSON",
+                  "value": {
+                    "prompt": "List three test cases for a file upload endpoint.",
+                    "outputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "cases": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "cases"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "skill": {
+                  "summary": "Use an enabled skill",
+                  "description": "Replace the skill name with an enabled name from GET /v1/skills.",
+                  "value": {
+                    "prompt": "Review this project and summarize the main risks.",
+                    "skills": [
+                      "review"
+                    ]
+                  }
+                },
+                "approval": {
+                  "summary": "Manual approval test (decline first)",
+                  "value": {
+                    "prompt": "This is an approval-flow test. Request one-time user approval through the shell tool for exactly 'printf APPROVAL_TEST' before running it. Do not run it without explicit approval. If declined, reply DECLINED and stop. Do not attempt any other command.",
+                    "interaction": "manual",
+                    "requestTimeoutSeconds": 120,
+                    "effort": "Light"
+                  }
+                }
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "prompt": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64000,
+                    "pattern": "\\S",
+                    "example": "Summarize each attached document in three bullet points."
+                  },
+                  "files": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "binary"
+                    },
+                    "minItems": 1,
+                    "maxItems": 10,
+                    "description": "Repeat files for multiple attachments. Up to 10 attachments, 8 MiB and 256,000 text characters combined. Same file formats as POST /v1/uploads. Files are used for this run without creating upload IDs."
+                  },
+                  "options": {
+                    "type": "string",
+                    "example": "{\"provider\":\"openai\",\"effort\":\"Medium\"}",
+                    "description": "JSON object containing optional Start properties except prompt, up to 1 MiB. Existing attachments count toward the combined limits."
+                  }
+                },
+                "required": [
+                  "prompt",
+                  "files"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "listRuns",
+        "summary": "List recent runs, newest first",
+        "description": "Required local scope: runs:read. Runs and uploads belong to the calling client.",
+        "tags": [
+          "Runs"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Runs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Runs"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": "runs:read"
+      }
+    },
+    "/v1/runs/{id}/requests": {
+      "get": {
+        "operationId": "listRequests",
+        "summary": "Review pending approvals or questions",
+        "description": "Use the run id as the path parameter. For the approval test, check details.command for printf APPROVAL_TEST, then copy the request ID into the respond endpoint as requestId. If requests is empty, check the run status and poll again while running. Show details only to a trusted reviewer.\n\nRequired local scope: requests:read. Runs and uploads belong to the calling client.",
+        "tags": [
+          "Runs"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Requests"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": "requests:read"
+      }
+    },
+    "/v1/runs/{id}/requests/{requestId}/respond": {
+      "post": {
+        "operationId": "respondToRequest",
+        "summary": "Approve once, decline or answer a pending request",
+        "description": "Use the run ID for id and the pending request ID for requestId. In the test choose Decline, then check GET /v1/runs/{id}/events for request.declined. To answer a question use the actual question IDs. Approvals can allow commands beyond the sandbox. Duplicate, expired and stale replies fail with 409.\n\nRequired local scope: requests:respond. Runs and uploads belong to the calling client.",
+        "tags": [
+          "Runs"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "path",
+            "name": "requestId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": "requests:respond",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Decision"
+              },
+              "examples": {
+                "decline": {
+                  "summary": "Decline (safe test)",
+                  "value": {
+                    "decision": "decline"
+                  }
+                },
+                "approve": {
+                  "summary": "Approve this reviewed request",
+                  "value": {
+                    "decision": "approve"
+                  }
+                },
+                "answer": {
+                  "summary": "Answer a question (replace the question ID and label)",
+                  "value": {
+                    "decision": "answer",
+                    "answers": {
+                      "q1": "CSV"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runs/{id}/steer": {
+      "post": {
+        "operationId": "steerRun",
+        "summary": "Add an instruction to the active turn",
+        "description": "Returns when Codex accepts the instruction. Use while status is running.\n\nRequired local scope: runs:steer. Runs and uploads belong to the calling client.",
+        "tags": [
+          "Runs"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": "runs:steer",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Steering"
+              },
+              "example": {
+                "message": "Focus on the setup steps and keep the answer under 100 words."
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runs/{id}/cancel": {
+      "post": {
+        "operationId": "cancelRun",
+        "summary": "Request interruption of an active turn",
+        "description": "Required local scope: runs:cancel. Runs and uploads belong to the calling client.",
+        "tags": [
+          "Runs"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": "runs:cancel"
+      }
+    },
+    "/v1/runs/{id}/events": {
+      "get": {
+        "operationId": "listEvents",
+        "summary": "Read a page of activity after a sequence number",
+        "description": "Pass nextAfter as after for the next page. Use this endpoint in Swagger for live polling.\n\nRequired local scope: runs:read. Runs and uploads belong to the calling client.",
+        "tags": [
+          "Runs"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Events",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Events"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": "runs:read"
+      }
+    },
+    "/v1/runs/{id}/stream": {
+      "get": {
+        "operationId": "streamEvents",
+        "summary": "Follow activity live with server-sent events",
+        "description": "Replays events after the cursor, then follows live. Supports Last-Event-ID. Use the SDK or curl -N for incremental display. Swagger buffers the response.\n\nRequired local scope: runs:read. Runs and uploads belong to the calling client.",
+        "tags": [
+          "Runs"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Server-sent events. Each data field is a JSON Activity. Closes when the run ends.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "id: 1\ndata: {\"seq\":1,\"type\":\"run.started\",\"at\":\"2026-01-01T00:00:00Z\",\"runId\":\"example\"}\n\n"
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": "runs:read"
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "localToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Local owner or scoped app token. Run npm run --silent token for the owner token."
+      }
+    },
+    "schemas": {
+      "QuotaWindow": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "windowDurationMins": {
+            "type": "integer",
+            "enum": [
+              300,
+              10080
+            ]
+          },
+          "usedPercent": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Usage percentage reported by Codex."
+          },
+          "remainingPercent": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "100 minus usedPercent, with a minimum of zero."
+          },
+          "resetsAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Next reset in UTC, or null if unavailable."
+          }
+        },
+        "required": [
+          "windowDurationMins",
+          "usedPercent",
+          "remainingPercent",
+          "resetsAt"
+        ]
+      },
+      "Quota": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "openai"
+            ]
+          },
+          "fetchedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ordinaryUsageAllowed": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Included usage status from Codex. Null means unknown."
+          },
+          "fiveHour": {
+            "description": "Five-hour Codex window, or null if unavailable.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuotaWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "weekly": {
+            "description": "Seven-day Codex window, or null if unavailable.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuotaWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "provider",
+          "fetchedAt",
+          "ordinaryUsageAllowed",
+          "fiveHour",
+          "weekly"
+        ]
+      },
+      "QuotaHistory": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "samples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Quota"
+            },
+            "description": "Local readings, newest first."
+          },
+          "nextBefore": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "Pass this value as before for the next page. Null ends pagination."
+          }
+        },
+        "required": [
+          "samples",
+          "nextBefore"
+        ]
+      },
+      "QuotaEvent": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "quota.snapshot"
+                ]
+              },
+              "quota": {
+                "$ref": "#/components/schemas/Quota"
+              }
+            },
+            "required": [
+              "type",
+              "quota"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "quota.error"
+                ]
+              },
+              "status": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "error": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "status",
+              "error"
+            ]
+          }
+        ]
+      },
+      "Provider": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "openai",
+              "ollama"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "isDefault": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "isDefault"
+        ]
+      },
+      "Providers": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Provider"
+            }
+          }
+        },
+        "required": [
+          "providers"
+        ]
+      },
+      "PendingRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "asynchronous": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "command",
+              "fileChange",
+              "permissions",
+              "question"
+            ]
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "details": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Review all details. Command, cwd, changes, permissions or questions are supplied by Codex.",
+            "properties": {
+              "command": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "cwd": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "questions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "question": {
+                      "type": "string"
+                    },
+                    "header": {
+                      "type": "string"
+                    },
+                    "isOther": {
+                      "type": "boolean"
+                    },
+                    "isSecret": {
+                      "type": "boolean"
+                    },
+                    "options": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "label": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "label",
+                          "description"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "question",
+                    "isOther",
+                    "isSecret"
+                  ]
+                }
+              },
+              "changes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              },
+              "permissions": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "required": [
+          "id",
+          "asynchronous",
+          "kind",
+          "expiresAt",
+          "details"
+        ]
+      },
+      "Requests": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "requests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PendingRequest"
+            }
+          }
+        },
+        "required": [
+          "requests"
+        ]
+      },
+      "Decision": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "decision": {
+                "type": "string",
+                "enum": [
+                  "approve",
+                  "decline"
+                ]
+              }
+            },
+            "required": [
+              "decision"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "decision": {
+                "type": "string",
+                "enum": [
+                  "answer"
+                ]
+              },
+              "answers": {
+                "type": "object",
+                "minProperties": 1,
+                "maxProperties": 16,
+                "additionalProperties": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 8000
+                }
+              }
+            },
+            "required": [
+              "decision",
+              "answers"
+            ]
+          }
+        ]
+      },
+      "Upload": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "text",
+              "image",
+              "audio"
+            ]
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "size",
+          "expiresAt"
+        ]
+      },
+      "Deleted": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deleted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "deleted"
+        ]
+      },
+      "Skill": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "pluginId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "scope",
+          "pluginId"
+        ]
+      },
+      "Skills": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "skills": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Skill"
+            }
+          }
+        },
+        "required": [
+          "skills"
+        ]
+      },
+      "Integration": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "plugin",
+              "app"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "name"
+        ]
+      },
+      "Integrations": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "integrations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Integration"
+            }
+          }
+        },
+        "required": [
+          "integrations"
+        ]
+      },
+      "Usage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "inputTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "outputTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "totalTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cachedInputTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cacheWriteInputTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reasoningOutputTokens": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "inputTokens",
+          "outputTokens",
+          "totalTokens"
+        ]
+      },
+      "ProviderActivity": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "openai",
+              "ollama"
+            ]
+          },
+          "active": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pendingRequests": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "completed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "timedOut": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cancelled": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "interrupted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "measuredTurns": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "totalTokens": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "provider",
+          "active",
+          "pendingRequests",
+          "completed",
+          "failed",
+          "timedOut",
+          "cancelled",
+          "interrupted",
+          "measuredTurns",
+          "totalTokens"
+        ]
+      },
+      "Monitor": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "serverVersion": {
+            "type": "string"
+          },
+          "sampledAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "capacity": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "occupied": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "recentLimit": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProviderActivity"
+            }
+          }
+        },
+        "required": [
+          "serverVersion",
+          "sampledAt",
+          "capacity",
+          "occupied",
+          "recentLimit",
+          "providers"
+        ]
+      },
+      "Capabilities": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "serverVersion": {
+            "type": "string"
+          },
+          "cliVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cliCompatible": {
+            "type": "boolean"
+          },
+          "sandbox": {
+            "type": "string"
+          },
+          "manualRequests": {
+            "type": "boolean"
+          },
+          "maxRunSeconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "providers": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "openai": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "ready": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "ready",
+                  "message"
+                ]
+              },
+              "ollama": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "ready": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "ready",
+                  "message"
+                ]
+              }
+            },
+            "required": [
+              "openai",
+              "ollama"
+            ]
+          },
+          "features": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "streaming": {
+                "type": "boolean"
+              },
+              "steering": {
+                "type": "boolean"
+              },
+              "uploads": {
+                "type": "boolean"
+              },
+              "quota": {
+                "type": "boolean"
+              },
+              "persistence": {
+                "type": "boolean"
+              },
+              "idempotency": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "streaming",
+              "steering",
+              "uploads",
+              "quota",
+              "persistence",
+              "idempotency"
+            ]
+          }
+        },
+        "required": [
+          "serverVersion",
+          "cliVersion",
+          "cliCompatible",
+          "sandbox",
+          "manualRequests",
+          "maxRunSeconds",
+          "providers",
+          "features"
+        ]
+      },
+      "Health": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "const": "ok",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "Session": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "cliPath": {
+            "type": "string",
+            "description": "Absolute path of the global npm Codex executable used by the server."
+          },
+          "cliVersion": {
+            "type": "string"
+          },
+          "manualRequests": {
+            "type": "boolean"
+          },
+          "auth": {
+            "const": "chatgpt",
+            "type": "string"
+          },
+          "ordinaryUsageAllowed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "workspace": {
+            "type": "string"
+          },
+          "sandbox": {
+            "type": "string",
+            "enum": [
+              "read-only",
+              "workspace-write"
+            ]
+          }
+        },
+        "required": [
+          "cliPath",
+          "cliVersion",
+          "manualRequests",
+          "auth",
+          "ordinaryUsageAllowed",
+          "workspace",
+          "sandbox"
+        ]
+      },
+      "Effort": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "description"
+        ]
+      },
+      "Model": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "openai",
+              "ollama"
+            ]
+          },
+          "selectable": {
+            "type": "boolean",
+            "description": "Only selectable models can start a run. Local models must report completion and tools."
+          },
+          "catalogId": {
+            "type": "string"
+          },
+          "hidden": {
+            "type": "boolean"
+          },
+          "inputModalities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "serviceTiers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "description"
+              ]
+            }
+          },
+          "defaultServiceTier": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "isDefault": {
+            "type": "boolean"
+          },
+          "defaultEffort": {
+            "type": "string"
+          },
+          "efforts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Effort"
+            }
+          },
+          "contextWindow": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "Default Ollama token budget, the smaller of 65,536 and maxContextWindow."
+          },
+          "maxContextWindow": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "Largest allowed request in tokens. Uses the model metadata or 65,536 when unavailable. Ollama runtime limits can be lower."
+          },
+          "compactTools": {
+            "type": "boolean",
+            "description": "Local GGUF runs omit plugins, Node REPL, goals and subagents to reduce input size."
+          }
+        },
+        "required": [
+          "provider",
+          "selectable",
+          "catalogId",
+          "hidden",
+          "inputModalities",
+          "serviceTiers",
+          "defaultServiceTier",
+          "id",
+          "name",
+          "description",
+          "isDefault",
+          "defaultEffort",
+          "efforts"
+        ]
+      },
+      "Models": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "openai",
+              "ollama"
+            ]
+          },
+          "cliVersion": {
+            "type": "string"
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Model"
+            }
+          }
+        },
+        "required": [
+          "provider",
+          "cliVersion",
+          "models"
+        ]
+      },
+      "Start": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64000,
+            "pattern": "\\S"
+          },
+          "contextWindow": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "Ollama only. Token budget for this request, up to maxContextWindow from GET /v1/models?provider=ollama. Omit to use 65,536 or the smaller model limit, including on continuations."
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "openai",
+              "ollama"
+            ],
+            "description": "Defaults to openai for new runs. A continuation inherits its original provider and cannot change it."
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "uploadId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "Copy the id returned by POST /v1/uploads before expiresAt."
+                    },
+                    "detail": {
+                      "type": "string",
+                      "enum": [
+                        "auto",
+                        "low",
+                        "high",
+                        "original"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "uploadId"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 180
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256000
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "text"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 180
+                    },
+                    "base64": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 11184812
+                    },
+                    "detail": {
+                      "type": "string",
+                      "enum": [
+                        "auto",
+                        "low",
+                        "high",
+                        "original"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "base64"
+                  ]
+                }
+              ]
+            },
+            "maxItems": 10,
+            "description": "Upload IDs, UTF-8 text, or base64 files with extensions. Combined 8 MiB, 256,000 text characters. Image detail is optional."
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 180
+            },
+            "uniqueItems": true,
+            "maxItems": 16,
+            "description": "Exact enabled skill names from GET /v1/skills."
+          },
+          "mentions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 180
+            },
+            "uniqueItems": true,
+            "maxItems": 16,
+            "description": "Installed app and plugin IDs from GET /v1/integrations."
+          },
+          "interaction": {
+            "type": "string",
+            "enum": [
+              "none",
+              "manual"
+            ],
+            "description": "none by default. manual requires HEADLESS_MANUAL_REQUESTS=1. Your app must handle request.pending."
+          },
+          "executionTimeoutSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400,
+            "description": "Overall execution deadline for the turn. Defaults to the configured server maximum (normally 3,600 seconds). Check GET /v1/capabilities for maxRunSeconds. Independent of waitSeconds and approval expiry."
+          },
+          "requestTimeoutSeconds": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 600,
+            "description": "Manual mode only. Unanswered requests expire after 120 seconds by default."
+          },
+          "persist": {
+            "type": "boolean",
+            "description": "Opt into Codex thread storage for later continuation. Default false."
+          },
+          "previousRunId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Continue the latest finished saved turn, including after restart, with the same client, workspace, provider and applicable login. Inherits the model by default."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "default",
+              "plan"
+            ],
+            "description": "Optional native Codex collaboration mode (experimental). Plan mode returns a proposed plan. Enable manual interaction for questions."
+          },
+          "webSearch": {
+            "type": "string",
+            "enum": [
+              "disabled",
+              "cached",
+              "indexed",
+              "live"
+            ]
+          },
+          "verbosity": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "reasoningSummary": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "concise",
+              "detailed",
+              "none"
+            ]
+          },
+          "serviceTier": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "default or an id from model.serviceTiers. Faster tiers may consume more allowance."
+          },
+          "outputSchema": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "object"
+                ]
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "additionalProperties": true,
+            "description": "Bounded JSON Schema for a structured object. Use typed properties, required and boolean additionalProperties. No references, regex or combinators. Results are validated locally."
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "description": "Use a selectable id from GET /v1/models?provider=... or omit to use that provider’s default."
+          },
+          "effort": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Case-insensitive effort id or label from the selected model. Light maps to low. Defaults to the model default."
+          }
+        },
+        "required": [
+          "prompt"
+        ]
+      },
+      "Steering": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64000,
+            "pattern": "\\S"
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "uploadId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "Copy the id returned by POST /v1/uploads before expiresAt."
+                    },
+                    "detail": {
+                      "type": "string",
+                      "enum": [
+                        "auto",
+                        "low",
+                        "high",
+                        "original"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "uploadId"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 180
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256000
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "text"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 180
+                    },
+                    "base64": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 11184812
+                    },
+                    "detail": {
+                      "type": "string",
+                      "enum": [
+                        "auto",
+                        "low",
+                        "high",
+                        "original"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "base64"
+                  ]
+                }
+              ]
+            },
+            "maxItems": 10,
+            "description": "Upload IDs, UTF-8 text, or base64 files with extensions. Combined 8 MiB, 256,000 text characters. Image detail is optional."
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 180
+            },
+            "uniqueItems": true,
+            "maxItems": 16,
+            "description": "Exact enabled skill names from GET /v1/skills."
+          },
+          "mentions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 180
+            },
+            "uniqueItems": true,
+            "maxItems": 16,
+            "description": "Installed app and plugin IDs from GET /v1/integrations."
+          }
+        },
+        "required": [
+          "message"
+        ]
+      },
+      "Run": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "openai",
+              "ollama"
+            ]
+          },
+          "contextWindow": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "Ollama token budget configured for this run. The runtime may impose a lower limit."
+          },
+          "threadId": {
+            "type": "string"
+          },
+          "turnId": {
+            "type": "string"
+          },
+          "interaction": {
+            "type": "string",
+            "enum": [
+              "none",
+              "manual"
+            ]
+          },
+          "pendingRequests": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "plan": {
+            "type": "string"
+          },
+          "persist": {
+            "type": "boolean"
+          },
+          "serviceTier": {
+            "type": "string"
+          },
+          "actualModel": {
+            "type": "string"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage",
+            "description": "Cumulative CLI thread totals. Do not sum across continuations."
+          },
+          "turnUsage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Usage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Turn delta when a reliable baseline exists."
+          },
+          "executionTimeoutSeconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "errorCode": {
+            "type": "string"
+          },
+          "restored": {
+            "type": "boolean"
+          },
+          "result": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "model": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "cancelling",
+              "completed",
+              "cancelled",
+              "failed",
+              "timed_out",
+              "interrupted"
+            ]
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finishedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "output": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "lastEventId": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "id",
+          "threadId",
+          "turnId",
+          "provider",
+          "model",
+          "effort",
+          "status",
+          "startedAt",
+          "lastEventId"
+        ]
+      },
+      "Runs": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Run"
+            }
+          }
+        },
+        "required": [
+          "runs"
+        ]
+      },
+      "Activity": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "openai",
+              "ollama"
+            ]
+          },
+          "contextWindow": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "Ollama token budget configured for this run. The runtime may impose a lower limit."
+          },
+          "type": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "requestKind": {
+            "type": "string"
+          },
+          "itemType": {
+            "type": "string"
+          },
+          "itemId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string",
+            "description": "Assistant text delta. Omitted from disk logs."
+          },
+          "characters": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "serviceTier": {
+            "type": "string"
+          },
+          "attachments": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "skills": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "model": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
+          },
+          "exitCode": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seq",
+          "at",
+          "runId",
+          "type"
+        ]
+      },
+      "Events": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Activity"
+            }
+          },
+          "nextAfter": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "hasMore": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "events",
+          "nextAfter",
+          "hasMore"
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "retryAfterSeconds": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "error",
+          "code"
+        ]
+      }
+    }
+  }
+}

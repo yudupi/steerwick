@@ -1,0 +1,895 @@
+// The emitted contract drives both the HTTP router and the TypeScript client.
+import { writeFileSync } from 'node:fs'
+
+const ref = (name) => ({ $ref: '#/components/schemas/' + name })
+const str = { type: 'string' }
+const bool = { type: 'boolean' }
+const num = { type: 'integer', minimum: 0 }
+const time = { ...str, format: 'date-time' }
+const array = (items) => ({ type: 'array', items })
+const object = (properties, required = Object.keys(properties)) => ({
+  type: 'object',
+  additionalProperties: false,
+  properties,
+  required,
+})
+const prompt = { ...str, minLength: 1, maxLength: 64000, pattern: '\\S' }
+const one = (...values) => ({ ...str, enum: values })
+const uuid = { ...str, format: 'uuid' }
+const name = { ...str, minLength: 1, maxLength: 180 }
+const detail = one('auto', 'low', 'high', 'original')
+const names = { ...array(name), uniqueItems: true, maxItems: 16 }
+const attachment = {
+  oneOf: [
+    object(
+      {
+        uploadId: { ...uuid, description: 'Copy the id returned by POST /v1/uploads before expiresAt.' },
+        detail,
+      },
+      ['uploadId'],
+    ),
+    object({ name, text: { ...str, minLength: 1, maxLength: 256000 } }),
+    object({ name, base64: { ...str, minLength: 1, maxLength: 11184812 }, detail }, ['name', 'base64']),
+  ],
+}
+const inputs = {
+  attachments: {
+    ...array(attachment),
+    maxItems: 10,
+    description:
+      'Upload IDs, UTF-8 text, or base64 files with extensions. Combined 8 MiB, 256,000 text characters. Image detail is optional.',
+  },
+  skills: { ...names, description: 'Exact enabled skill names from GET /v1/skills.' },
+  mentions: { ...names, description: 'Installed app and plugin IDs from GET /v1/integrations.' },
+}
+const interaction = one('none', 'manual')
+const provider = one('openai', 'ollama')
+const tokenWindow = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER }
+const runWindow = {
+  ...tokenWindow,
+  description: 'Ollama token budget configured for this run. The runtime may impose a lower limit.',
+}
+const quotaWindow = (description) => ({
+  description,
+  anyOf: [ref('QuotaWindow'), { type: 'null' }],
+})
+const schemas = {
+  QuotaWindow: object({
+    windowDurationMins: { type: 'integer', enum: [300, 10080] },
+    usedPercent: { type: 'number', minimum: 0, description: 'Usage percentage reported by Codex.' },
+    remainingPercent: {
+      type: 'number',
+      minimum: 0,
+      maximum: 100,
+      description: '100 minus usedPercent, with a minimum of zero.',
+    },
+    resetsAt: {
+      type: ['string', 'null'],
+      format: 'date-time',
+      description: 'Next reset in UTC, or null if unavailable.',
+    },
+  }),
+  Quota: object({
+    provider: one('openai'),
+    fetchedAt: time,
+    ordinaryUsageAllowed: {
+      type: ['boolean', 'null'],
+      description: 'Included usage status from Codex. Null means unknown.',
+    },
+    fiveHour: quotaWindow('Five-hour Codex window, or null if unavailable.'),
+    weekly: quotaWindow('Seven-day Codex window, or null if unavailable.'),
+  }),
+  QuotaHistory: object({
+    samples: { ...array(ref('Quota')), description: 'Local readings, newest first.' },
+    nextBefore: {
+      type: ['integer', 'null'],
+      minimum: 1,
+      description: 'Pass this value as before for the next page. Null ends pagination.',
+    },
+  }),
+  QuotaEvent: {
+    oneOf: [
+      object({ type: one('quota.snapshot'), quota: ref('Quota') }),
+      object({ type: one('quota.error'), status: num, error: str }),
+    ],
+  },
+  Provider: object({ id: provider, name: str, isDefault: bool }),
+  Providers: object({ providers: array(ref('Provider')) }),
+  PendingRequest: object({
+    id: uuid,
+    asynchronous: bool,
+    kind: one('command', 'fileChange', 'permissions', 'question'),
+    expiresAt: time,
+    details: {
+      type: 'object',
+      additionalProperties: true,
+      description:
+        'Review all details. Command, cwd, changes, permissions or questions are supplied by Codex.',
+      properties: {
+        command: { type: ['string', 'null'] },
+        cwd: { type: ['string', 'null'] },
+        reason: { type: ['string', 'null'] },
+        questions: array(
+          object(
+            {
+              id: str,
+              question: str,
+              header: str,
+              isOther: bool,
+              isSecret: bool,
+              options: { type: ['array', 'null'], items: object({ label: str, description: str }) },
+            },
+            ['id', 'question', 'isOther', 'isSecret'],
+          ),
+        ),
+        changes: array({ type: 'object', additionalProperties: true }),
+        permissions: { type: 'object', additionalProperties: true },
+      },
+    },
+  }),
+  Requests: object({ requests: array(ref('PendingRequest')) }),
+  Decision: {
+    oneOf: [
+      object({ decision: one('approve', 'decline') }),
+      object({
+        decision: one('answer'),
+        answers: {
+          type: 'object',
+          minProperties: 1,
+          maxProperties: 16,
+          additionalProperties: { ...str, minLength: 1, maxLength: 8000 },
+        },
+      }),
+    ],
+  },
+
+  Upload: object({
+    id: uuid,
+    name: str,
+    kind: one('text', 'image', 'audio'),
+    size: num,
+    expiresAt: time,
+  }),
+  Deleted: object({ deleted: bool }),
+  Skill: object({ name: str, description: str, scope: str, pluginId: { type: ['string', 'null'] } }),
+  Skills: object({ skills: array(ref('Skill')) }),
+  Integration: object({ type: one('plugin', 'app'), id: str, name: str }),
+  Integrations: object({ integrations: array(ref('Integration')) }),
+  Usage: object(
+    {
+      inputTokens: num,
+      outputTokens: num,
+      totalTokens: num,
+      cachedInputTokens: num,
+      cacheWriteInputTokens: num,
+      reasoningOutputTokens: num,
+    },
+    ['inputTokens', 'outputTokens', 'totalTokens'],
+  ),
+
+  ProviderActivity: object({
+    provider,
+    active: num,
+    pendingRequests: num,
+    completed: num,
+    failed: num,
+    timedOut: num,
+    cancelled: num,
+    interrupted: num,
+    measuredTurns: num,
+    totalTokens: num,
+  }),
+  Monitor: object({
+    serverVersion: str,
+    sampledAt: time,
+    capacity: num,
+    occupied: num,
+    recentLimit: num,
+    providers: array(ref('ProviderActivity')),
+  }),
+  Capabilities: object({
+    serverVersion: str,
+    cliVersion: { type: ['string', 'null'] },
+    cliCompatible: bool,
+    sandbox: str,
+    manualRequests: bool,
+    maxRunSeconds: num,
+    providers: object({
+      openai: object({ ready: bool, message: str }),
+      ollama: object({ ready: bool, message: str }),
+    }),
+    features: object({
+      streaming: bool,
+      steering: bool,
+      uploads: bool,
+      quota: bool,
+      persistence: bool,
+      idempotency: bool,
+    }),
+  }),
+  Health: object({ status: { const: 'ok', type: 'string' } }),
+  Session: object({
+    cliPath: {
+      ...str,
+      description: 'Absolute path of the global npm Codex executable used by the server.',
+    },
+    cliVersion: str,
+    manualRequests: bool,
+    auth: { const: 'chatgpt', type: 'string' },
+    ordinaryUsageAllowed: { type: ['boolean', 'null'] },
+    workspace: str,
+    sandbox: { type: 'string', enum: ['read-only', 'workspace-write'] },
+  }),
+  Effort: object({ id: str, label: str, description: str }),
+  Model: object({
+    provider,
+    selectable: {
+      ...bool,
+      description:
+        'Only selectable models can start a run. Local models must report completion and tools.',
+    },
+    catalogId: str,
+    hidden: bool,
+    inputModalities: array(str),
+    serviceTiers: array(object({ id: str, name: str, description: str })),
+    defaultServiceTier: { type: ['string', 'null'] },
+    id: str,
+    name: str,
+    description: str,
+    isDefault: bool,
+    defaultEffort: str,
+    efforts: array(ref('Effort')),
+  }),
+  Models: object({ provider, cliVersion: str, models: array(ref('Model')) }),
+  Start: object(
+    {
+      prompt,
+      contextWindow: {
+        ...tokenWindow,
+        description:
+          'Ollama only. Token budget for this request, up to maxContextWindow from GET /v1/models?provider=ollama. Omit to use 65,536 or the smaller model limit, including on continuations.',
+      },
+      provider: {
+        ...provider,
+        description:
+          'Defaults to openai for new runs. A continuation inherits its original provider and cannot change it.',
+      },
+      ...inputs,
+      interaction: {
+        ...interaction,
+        description:
+          'none by default. manual requires HEADLESS_MANUAL_REQUESTS=1. Your app must handle request.pending.',
+      },
+      executionTimeoutSeconds: {
+        ...num,
+        minimum: 1,
+        maximum: 86400,
+        description:
+          'Overall execution deadline for the turn. Defaults to the configured server maximum (normally 3,600 seconds). Check GET /v1/capabilities for maxRunSeconds. Independent of waitSeconds and approval expiry.',
+      },
+      requestTimeoutSeconds: {
+        type: 'integer',
+        minimum: 5,
+        maximum: 600,
+        description: 'Manual mode only. Unanswered requests expire after 120 seconds by default.',
+      },
+      persist: {
+        ...bool,
+        description: 'Opt into Codex thread storage for later continuation. Default false.',
+      },
+      previousRunId: {
+        ...uuid,
+        description:
+          'Continue the latest finished saved turn, including after restart, with the same client, workspace, provider and applicable login. Inherits the model by default.',
+      },
+      mode: {
+        ...one('default', 'plan'),
+        description:
+          'Optional native Codex collaboration mode (experimental). Plan mode returns a proposed plan. Enable manual interaction for questions.',
+      },
+      webSearch: one('disabled', 'cached', 'indexed', 'live'),
+      verbosity: one('low', 'medium', 'high'),
+      reasoningSummary: one('auto', 'concise', 'detailed', 'none'),
+      serviceTier: {
+        ...str,
+        minLength: 1,
+        maxLength: 80,
+        description:
+          'default or an id from model.serviceTiers. Faster tiers may consume more allowance.',
+      },
+      outputSchema: {
+        type: 'object',
+        properties: { type: one('object') },
+        required: ['type'],
+        additionalProperties: true,
+        description:
+          'Bounded JSON Schema for a structured object. Use typed properties, required and boolean additionalProperties. No references, regex or combinators. Results are validated locally.',
+      },
+
+      model: {
+        ...str,
+        minLength: 1,
+        maxLength: 160,
+        description:
+          'Use a selectable id from GET /v1/models?provider=... or omit to use that provider’s default.',
+      },
+      effort: {
+        ...str,
+        minLength: 1,
+        maxLength: 64,
+        description:
+          'Case-insensitive effort id or label from the selected model. Light maps to low. Defaults to the model default.',
+      },
+    },
+    ['prompt'],
+  ),
+  Steering: object({ message: prompt, ...inputs }, ['message']),
+  Run: object(
+    {
+      id: { ...str, format: 'uuid' },
+      provider,
+      contextWindow: runWindow,
+      threadId: str,
+      turnId: str,
+      interaction,
+      pendingRequests: num,
+      plan: str,
+      persist: bool,
+      serviceTier: str,
+      actualModel: str,
+      usage: {
+        ...ref('Usage'),
+        description: 'Cumulative CLI thread totals. Do not sum across continuations.',
+      },
+      turnUsage: {
+        anyOf: [ref('Usage'), { type: 'null' }],
+        description: 'Turn delta when a reliable baseline exists.',
+      },
+      executionTimeoutSeconds: num,
+      errorCode: str,
+      restored: bool,
+      result: { type: 'object', additionalProperties: true },
+      model: str,
+      effort: str,
+      status: {
+        type: 'string',
+        enum: ['running', 'cancelling', 'completed', 'cancelled', 'failed', 'timed_out', 'interrupted'],
+      },
+      startedAt: time,
+      finishedAt: time,
+      output: str,
+      error: str,
+      lastEventId: num,
+    },
+    ['id', 'threadId', 'turnId', 'provider', 'model', 'effort', 'status', 'startedAt', 'lastEventId'],
+  ),
+  Runs: object({ runs: array(ref('Run')) }),
+  Activity: object(
+    {
+      seq: num,
+      at: time,
+      runId: str,
+      provider,
+      contextWindow: runWindow,
+      type: str,
+      requestId: uuid,
+      requestKind: str,
+      itemType: str,
+      itemId: str,
+      status: str,
+      text: { ...str, description: 'Assistant text delta. Omitted from disk logs.' },
+      characters: num,
+      serviceTier: str,
+      attachments: num,
+      skills: num,
+      model: str,
+      effort: str,
+      exitCode: { type: 'integer' },
+    },
+    ['seq', 'at', 'runId', 'type'],
+  ),
+  Events: object({ events: array(ref('Activity')), nextAfter: num, hasMore: bool }),
+  Error: object({ error: str, code: str, retryAfterSeconds: num }, ['error', 'code']),
+}
+const content = (schema) => ({ 'application/json': { schema } })
+const response = (name) => ({ description: name, content: content(ref(name)) })
+const run = '/v1/runs/{id}'
+const paths = {}
+const scopes = {
+  getMonitor: 'monitor:read',
+  getSession: 'discovery:read',
+  getCapabilities: 'discovery:read',
+  listProviders: 'discovery:read',
+  listModels: 'discovery:read',
+  listSkills: 'discovery:read',
+  listIntegrations: 'discovery:read',
+  getQuota: 'quota:read',
+  getQuotaHistory: 'quota:read',
+  streamQuota: 'quota:read',
+  deleteQuotaHistory: 'owner',
+  uploadFile: 'uploads:write',
+  deleteUpload: 'uploads:write',
+  listRuns: 'runs:read',
+  getRun: 'runs:read',
+  startRun: 'runs:create',
+  steerRun: 'runs:steer',
+  cancelRun: 'runs:cancel',
+  deleteRun: 'runs:delete',
+  listEvents: 'runs:read',
+  streamEvents: 'runs:read',
+  listRequests: 'requests:read',
+  respondToRequest: 'requests:respond',
+}
+function endpoint(method, path, operationId, summary, returns, options = {}) {
+  const { body, example, examples, description, query = [], code = 200 } = options
+  const parameters = path.includes('{id}')
+    ? [{ in: 'path', name: 'id', required: true, schema: { ...str, format: 'uuid' } }]
+    : []
+  if (path.includes('{requestId}'))
+    parameters.push({ in: 'path', name: 'requestId', required: true, schema: uuid })
+  const querySchemas = {
+    provider: { ...(path.startsWith('/v1/quota') ? one('openai') : provider), default: 'openai' },
+    waitSeconds: {
+      ...num,
+      maximum: 120,
+      default: 0,
+      description:
+        'Wait up to this many seconds after start. Returns HTTP 200 for a terminal run within the wait or 202 for a run to poll.',
+    },
+    deleteLog: { ...bool, default: false, description: 'Also remove this run’s adapter activity log.' },
+    includeHidden: { ...bool, default: false },
+    refresh: {
+      ...bool,
+      default: false,
+      description: 'Bypass the 60-second cache. Concurrent requests share one in-flight read.',
+    },
+    limit: { ...num, minimum: 1, maximum: 500, default: 100 },
+    before: {
+      ...num,
+      minimum: 1,
+      maximum: Number.MAX_SAFE_INTEGER,
+      description: 'Exclusive cursor from nextBefore. Omit to start with the newest sample.',
+    },
+    after: { ...num, default: 0 },
+  }
+  for (const name of query) parameters.push({ in: 'query', name, schema: querySchemas[name] })
+  const success =
+    options.streamResponse ??
+    (returns === 'stream'
+      ? {
+          description:
+            'Server-sent events. Each data field is a JSON Activity. Closes when the run ends.',
+          content: {
+            'text/event-stream': {
+              schema: str,
+              example:
+                'id: 1\ndata: {"seq":1,"type":"run.started","at":"2026-01-01T00:00:00Z","runId":"example"}\n\n',
+            },
+          },
+        }
+      : response(returns))
+  const op = {
+    operationId,
+    summary,
+    description,
+    tags: [path.startsWith('/v1/runs') ? 'Runs' : 'Discovery'],
+    parameters,
+    responses: {
+      [code]: success,
+      default: {
+        ...response('Error'),
+        headers: {
+          'Retry-After': {
+            description: 'Minimum delay in seconds when a retry is appropriate.',
+            schema: { type: 'integer', minimum: 1 },
+          },
+        },
+        description:
+          '400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.',
+      },
+    },
+  }
+  if (path !== '/health') {
+    const scope = scopes[operationId]
+    if (!scope) throw Error('Specify required access for ' + operationId)
+    op['x-required-scope'] = scope
+    op.description =
+      (description ? description + '\n\n' : '') +
+      (scope === 'owner'
+        ? 'Owner token only.'
+        : 'Required local scope: ' +
+          scope +
+          '.' +
+          (path.startsWith('/v1/runs') || path.startsWith('/v1/uploads')
+            ? ' Runs and uploads belong to the calling client.'
+            : ''))
+  }
+  if (body)
+    op.requestBody = {
+      required: true,
+      content: { 'application/json': { schema: ref(body), ...(examples ? { examples } : { example }) } },
+    }
+  if (path === '/health') op.security = []
+  ;(paths[path] ??= {})[method] = op
+}
+// Provider-specific fields are optional in the shared Model response.
+schemas.Model.properties.contextWindow = {
+  ...tokenWindow,
+  description: 'Default Ollama token budget, the smaller of 65,536 and maxContextWindow.',
+}
+schemas.Model.properties.maxContextWindow = {
+  ...tokenWindow,
+  description:
+    'Largest allowed request in tokens. Uses the model metadata or 65,536 when unavailable. Ollama runtime limits can be lower.',
+}
+schemas.Model.properties.compactTools = {
+  ...bool,
+  description: 'Local GGUF runs omit plugins, Node REPL, goals and subagents to reduce input size.',
+}
+endpoint('get', '/v1/monitor', 'getMonitor', 'Read aggregate local run activity', 'Monitor', {
+  description:
+    'Read-only snapshot across clients in the current server process. Counts cover up to recentLimit retained in-memory runs, excluding deleted and restored records. Occupied slots include startup. Tokens sum only known turnUsage totals on finished turns. Use measuredTurns for coverage. No model or quota reads. Open [the dashboard](/dashboard) with a scoped app token.',
+})
+endpoint(
+  'get',
+  '/v1/capabilities',
+  'getCapabilities',
+  'Check provider readiness and supported features',
+  'Capabilities',
+  {
+    description: 'Check the CLI, local providers and the maximum execution time. Starts no model turns.',
+  },
+)
+endpoint(
+  'delete',
+  '/v1/quota/history',
+  'deleteQuotaHistory',
+  'Clear adapter quota history for this installation',
+  'Deleted',
+  {
+    description:
+      'Removes all stored quota samples across accounts, including legacy records. Future reads may add new readings. Does not reset your subscription.',
+  },
+)
+endpoint('delete', run, 'deleteRun', 'Delete a finished run from adapter history', 'Deleted', {
+  query: ['deleteLog'],
+  description:
+    'Only a finished run belonging to this client can be deleted. CLI-managed threads are unaffected.',
+})
+endpoint('get', '/health', 'health', 'Check HTTP liveness', 'Health')
+endpoint(
+  'get',
+  '/v1/session',
+  'getSession',
+  'Check ChatGPT authentication and included usage',
+  'Session',
+)
+endpoint('get', '/v1/quota', 'getQuota', 'Read OpenAI Codex subscription quota', 'Quota', {
+  query: ['provider', 'refresh'],
+  description:
+    'The signed-in global CLI reads account/rateLimits/read without starting a turn. Apps share a snapshot for up to 60 seconds. Set refresh=true to request a fresh reading. The server also refreshes after OpenAI runs. Display remainingPercent, fetchedAt and local reset times. A null window means unavailable. Only OpenAI is supported.',
+})
+const quotaExample = {
+  provider: 'openai',
+  fetchedAt: '2026-01-01T12:00:00.000Z',
+  ordinaryUsageAllowed: true,
+  fiveHour: {
+    windowDurationMins: 300,
+    usedPercent: 35,
+    remainingPercent: 65,
+    resetsAt: '2026-01-01T15:00:00.000Z',
+  },
+  weekly: {
+    windowDurationMins: 10080,
+    usedPercent: 20,
+    remainingPercent: 80,
+    resetsAt: '2026-01-05T12:00:00.000Z',
+  },
+}
+paths['/v1/quota'].get.responses[200].content['application/json'].example = quotaExample
+endpoint(
+  'get',
+  '/v1/quota/history',
+  'getQuotaHistory',
+  'Page through recorded OpenAI quota readings',
+  'QuotaHistory',
+  {
+    query: ['provider', 'limit', 'before'],
+    description:
+      'SQLite readings partitioned by the CLI account. Successful quota refreshes only, including unchanged readings. Retains the latest 43,200 samples across restarts. May verify the CLI login and remote subscription identity before returning history. Start with limit=10 and omit before. Copy nextBefore into before to fetch older entries until nextBefore is null.',
+  },
+)
+paths['/v1/quota/history'].get.responses[200].content['application/json'].example = {
+  samples: [quotaExample],
+  nextBefore: null,
+}
+const exampleEvent = { type: 'quota.snapshot', quota: quotaExample }
+endpoint(
+  'get',
+  '/v1/quota/stream',
+  'streamQuota',
+  'Follow OpenAI quota with server-sent events',
+  'QuotaEvent',
+  {
+    query: ['provider'],
+    description:
+      'Use the SDK or curl -N with the local bearer header. Swagger UI buffers this open-ended response. Each connection receives a quota.snapshot and subsequent refreshes. One 60-second timer runs while clients are connected. OpenAI run completions and limit changes also trigger reads. Initial failures use HTTP status codes. Temporary quota.error events leave the stream open for retries. Changes of account or loss of authorization can close it. Reconnecting sends the current snapshot. Use history for prior readings.',
+    streamResponse: {
+      description:
+        'Named server-sent events. Each data field is a JSON QuotaEvent. Ignore keepalive comments.',
+      content: {
+        'text/event-stream': {
+          schema: str,
+          'x-event-schema': ref('QuotaEvent'),
+          example:
+            'event: quota.snapshot\ndata: ' +
+            JSON.stringify(exampleEvent) +
+            '\n\n' +
+            'event: quota.error\ndata: {"type":"quota.error","status":502,"error":"Quota refresh failed. Retrying while connected."}\n\n',
+        },
+      },
+    },
+  },
+)
+endpoint('get', '/v1/providers', 'listProviders', 'List supported providers', 'Providers', {
+  description:
+    'Provider IDs are stable even if a backend is offline. Check GET /v1/models with the desired provider for live availability.',
+})
+endpoint(
+  'get',
+  '/v1/models',
+  'listModels',
+  'List OpenAI or local Ollama models and reasoning levels',
+  'Models',
+  {
+    query: ['provider', 'includeHidden'],
+    description:
+      'Choose openai (default) for the ChatGPT CLI picker or ollama for installed local tags. Only models with selectable=true can run. includeHidden adds internal OpenAI entries for diagnostics. Ollama must be running on 127.0.0.1:11434. Cloud models are excluded.',
+  },
+)
+endpoint('get', '/v1/skills', 'listSkills', 'Discover enabled skills for this workspace', 'Skills')
+endpoint(
+  'get',
+  '/v1/integrations',
+  'listIntegrations',
+  'Discover enabled plugins and callable apps',
+  'Integrations',
+)
+endpoint('post', '/v1/uploads', 'uploadFile', 'Upload a file for a run or steering message', 'Upload', {
+  code: 201,
+  description:
+    'One file up to 8 MiB. UTF-8, PDF, DOCX, XLSX, PPTX, PNG, JPEG, WebP, GIF, WAV or MP3. Use the returned id as attachments[0].uploadId before expiresAt (default 15 minutes). Office and PDF inputs supply text only.',
+})
+paths['/v1/uploads'].post.requestBody = {
+  required: true,
+  content: { 'multipart/form-data': { schema: object({ file: { type: 'string', format: 'binary' } }) } },
+}
+endpoint('delete', '/v1/uploads/{id}', 'deleteUpload', 'Remove a cached upload', 'Deleted')
+endpoint('post', '/v1/runs', 'startRun', 'Start a new Codex turn', 'Run', {
+  code: 202,
+  query: ['waitSeconds'],
+  body: 'Start',
+  examples: {
+    bounded: {
+      summary: 'Time-limited run',
+      value: { prompt: 'Write a one-line project summary.', executionTimeoutSeconds: 120 },
+    },
+    standard: {
+      summary: 'Non-interactive (default)',
+      value: {
+        prompt: 'Summarize the attached file in one sentence.',
+        attachments: [
+          { name: 'notes.txt', text: 'The API runs on localhost and supports live steering.' },
+        ],
+        effort: 'Light',
+      },
+    },
+    upload: {
+      summary: 'Use an uploaded file',
+      description: 'Replace the sample UUID with the id returned by POST /v1/uploads.',
+      value: {
+        prompt: 'Summarize the uploaded document in three bullet points.',
+        attachments: [{ uploadId: '123e4567-e89b-42d3-a456-426614174000' }],
+      },
+    },
+    simple: {
+      summary: 'Prompt only',
+      value: { prompt: 'Explain the purpose of this project in two sentences.' },
+    },
+    model: {
+      summary: 'OpenAI — choose a model and effort',
+      description: 'Choose a model ID and supported effort from GET /v1/models.',
+      value: {
+        prompt: 'Review the error handling in this project.',
+        provider: 'openai',
+        model: 'gpt-6.3-astra',
+        effort: 'High',
+        webSearch: 'disabled',
+      },
+    },
+    ollama: {
+      summary: 'Ollama — use the default local model',
+      value: { provider: 'ollama', prompt: 'Reply with the result of 16 + 27. Do not use tools.' },
+    },
+    localWindow: {
+      summary: 'Ollama — override the context window',
+      description:
+        'Check the chosen model’s maxContextWindow before submitting. A larger budget does not increase the Ollama runner’s configured capacity.',
+      value: {
+        provider: 'ollama',
+        model: 'gemma4:12b',
+        effort: 'None',
+        contextWindow: 131072,
+        prompt: 'Explain when a larger context window helps document analysis.',
+      },
+    },
+    localModel: {
+      summary: 'Ollama — select a local model and effort',
+      description: 'Replace model and effort with values from GET /v1/models?provider=ollama.',
+      value: {
+        provider: 'ollama',
+        model: 'nemotron-3.5-bolt:e4b',
+        effort: 'None',
+        prompt: 'Explain how a hash map handles collisions in two sentences.',
+      },
+    },
+    plan: {
+      summary: 'Plan a change and save the thread',
+      value: {
+        prompt: 'Plan how to add integration tests for this project.',
+        mode: 'plan',
+        persist: true,
+      },
+    },
+    structured: {
+      summary: 'Return structured JSON',
+      value: {
+        prompt: 'List three test cases for a file upload endpoint.',
+        outputSchema: {
+          type: 'object',
+          properties: { cases: { type: 'array', items: { type: 'string' } } },
+          required: ['cases'],
+          additionalProperties: false,
+        },
+      },
+    },
+    skill: {
+      summary: 'Use an enabled skill',
+      description: 'Replace the skill name with an enabled name from GET /v1/skills.',
+      value: { prompt: 'Review this project and summarize the main risks.', skills: ['review'] },
+    },
+    approval: {
+      summary: 'Manual approval test (decline first)',
+      value: {
+        prompt:
+          "This is an approval-flow test. Request one-time user approval through the shell tool for exactly 'printf APPROVAL_TEST' before running it. Do not run it without explicit approval. If declined, reply DECLINED and stop. Do not attempt any other command.",
+        interaction: 'manual',
+        requestTimeoutSeconds: 120,
+        effort: 'Light',
+      },
+    },
+  },
+  description:
+    '**Choose a provider**\n\nNew runs default to `openai` (ChatGPT subscription). Choose `ollama` for local inference. Use `GET /v1/models?provider=ollama` for model IDs and efforts. Ollama runs disable connected app mentions and web search. Saved threads stay on their original provider.\n\n' +
+    '**Ollama context window**\n\nSet `contextWindow` in tokens for this request only. Omit for the usual 65,536 tokens or the smaller model limit. Values above `maxContextWindow` and OpenAI overrides return HTTP 400. For multipart, include it in `options`.\n\n' +
+    '**Attach files in one request**\n\n' +
+    'Choose `multipart/form-data` in the request body dropdown. Enter a prompt, select one or more files under **files**, and click **Execute**. No upload ID is needed. Set `waitSeconds` to 30 to wait up to 30 seconds for a response.\n\n' +
+    'Optional **options** accepts the JSON run settings except `prompt`, for example `{"provider":"ollama","model":"gemma4:12b","effort":"None","contextWindow":131072}`. Use the **application/json** examples below as templates.\n\n' +
+    '**Reuse an upload with application/json**\n\n' +
+    '1. Send one file to `POST /v1/uploads` and copy the response `id`.\n' +
+    '2. Choose **Use an uploaded file** in Examples. Replace the sample UUID in `attachments[0].uploadId` with that `id`. Add one object per file.\n' +
+    '3. Click **Execute** before `expiresAt` (default 15 minutes after upload).\n\n' +
+    'Only previously uploaded files need `uploadId`. Inline text and base64 attachments omit it. For a prompt alone, omit `attachments`.\n\n' +
+    'Runs are non-interactive unless you choose manual. For a test, check that GET /v1/session shows manualRequests=true, choose Manual approval test, set waitSeconds to 30, then Execute. Copy the run id to GET /v1/runs/{id}/requests. Check the full command before responding. Choose Decline for the first test. This uses one real Codex turn. Set persist to save a thread for continuation.',
+})
+paths['/v1/runs'].post.requestBody.content['multipart/form-data'] = {
+  schema: object(
+    {
+      prompt: { ...prompt, example: 'Summarize each attached document in three bullet points.' },
+      files: {
+        ...array({ type: 'string', format: 'binary' }),
+        minItems: 1,
+        maxItems: 10,
+        description:
+          'Repeat files for multiple attachments. Up to 10 attachments, 8 MiB and 256,000 text characters combined. Same file formats as POST /v1/uploads. Files are used for this run without creating upload IDs.',
+      },
+      options: {
+        ...str,
+        example: '{"provider":"openai","effort":"Medium"}',
+        description:
+          'JSON object containing optional Start properties except prompt, up to 1 MiB. Existing attachments count toward the combined limits.',
+      },
+    },
+    ['prompt', 'files'],
+  ),
+}
+paths['/v1/runs'].post.parameters.push({
+  name: 'Idempotency-Key',
+  in: 'header',
+  required: false,
+  schema: { ...str, minLength: 1, maxLength: 128, pattern: '^[a-zA-Z0-9._:-]+$' },
+  description:
+    'Optional per-client key for one logical start. Reuse with identical JSON or multipart content for up to 24 hours in this server process. Different input returns 409. After restart check run state before retrying.',
+})
+paths['/v1/runs'].post.responses[200] = response('Run')
+endpoint('get', '/v1/runs', 'listRuns', 'List recent runs, newest first', 'Runs')
+endpoint('get', run, 'getRun', 'Check progress and read the final answer', 'Run')
+endpoint('get', run + '/requests', 'listRequests', 'Review pending approvals or questions', 'Requests', {
+  description:
+    'Use the run id as the path parameter. For the approval test, check details.command for printf APPROVAL_TEST, then copy the request ID into the respond endpoint as requestId. If requests is empty, check the run status and poll again while running. Show details only to a trusted reviewer.',
+})
+endpoint(
+  'post',
+  run + '/requests/{requestId}/respond',
+  'respondToRequest',
+  'Approve once, decline or answer a pending request',
+  'Run',
+  {
+    body: 'Decision',
+    examples: {
+      decline: { summary: 'Decline (safe test)', value: { decision: 'decline' } },
+      approve: { summary: 'Approve this reviewed request', value: { decision: 'approve' } },
+      answer: {
+        summary: 'Answer a question (replace the question ID and label)',
+        value: { decision: 'answer', answers: { q1: 'CSV' } },
+      },
+    },
+    description:
+      'Use the run ID for id and the pending request ID for requestId. In the test choose Decline, then check GET /v1/runs/{id}/events for request.declined. To answer a question use the actual question IDs. Approvals can allow commands beyond the sandbox. Duplicate, expired and stale replies fail with 409.',
+  },
+)
+endpoint('post', run + '/steer', 'steerRun', 'Add an instruction to the active turn', 'Run', {
+  body: 'Steering',
+  example: { message: 'Focus on the setup steps and keep the answer under 100 words.' },
+  description: 'Returns when Codex accepts the instruction. Use while status is running.',
+})
+endpoint('post', run + '/cancel', 'cancelRun', 'Request interruption of an active turn', 'Run', {
+  code: 202,
+})
+endpoint(
+  'get',
+  run + '/events',
+  'listEvents',
+  'Read a page of activity after a sequence number',
+  'Events',
+  {
+    query: ['after', 'limit'],
+    description:
+      'Pass nextAfter as after for the next page. Use this endpoint in Swagger for live polling.',
+  },
+)
+endpoint(
+  'get',
+  run + '/stream',
+  'streamEvents',
+  'Follow activity live with server-sent events',
+  'stream',
+  {
+    query: ['after'],
+    description:
+      'Replays events after the cursor, then follows live. Supports Last-Event-ID. Use the SDK or curl -N for incremental display. Swagger buffers the response.',
+  },
+)
+const spec = {
+  openapi: '3.1.0',
+  info: {
+    title: 'Codex Headless',
+    version: '1.8.0',
+    description:
+      'Codex with your ChatGPT subscription or local Ollama. For trusted owner access, run `npm run --silent token` in the project and paste the local token into **Authorize**. For a quota display use `npm run --silent token create dashboard` and copy only the token field. Visit [the local dashboard](/dashboard) for monitoring. Check GET /v1/capabilities for readiness. Never paste an OpenAI key or a ChatGPT credential. Use GET /v1/providers and GET /v1/models to choose a provider and model. GET /v1/session checks the OpenAI login only.',
+  },
+  servers: [{ url: '/' }],
+  security: [{ localToken: [] }],
+  paths,
+  components: {
+    securitySchemes: {
+      localToken: {
+        type: 'http',
+        scheme: 'bearer',
+        description: 'Local owner or scoped app token. Run npm run --silent token for the owner token.',
+      },
+    },
+    schemas,
+  },
+}
+writeFileSync(new URL('../openapi.json', import.meta.url), JSON.stringify(spec, null, 2) + '\n')

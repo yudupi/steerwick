@@ -1,0 +1,1372 @@
+import { Access, scopes } from '../src/access.js'
+import { zipSync, strToU8 } from 'fflate'
+import { setTimeout as delay } from 'node:timers/promises'
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import SwaggerParser from '@apidevtools/swagger-parser'
+import { build } from '../src/http.js'
+import { ollamaModels, localLaunch } from '../src/ollama.js'
+import { Runs } from '../src/runs.js'
+import { codexEnvironment, verifyLogin } from '../src/codex.js'
+import { CodexClient } from 'codex-headless-client'
+
+class FakeCodex {
+  calls = []
+  closed = false
+  account = 'chatgpt'
+  accountIdentity = 'fixture-account'
+  allowed = true
+  notify = () => {}
+  onClose = () => {}
+  async initialize() {
+    if (this.provider === 'openai') await verifyLogin(this)
+  }
+  close(reason) {
+    if (!this.closed) {
+      this.closed = true
+      this.onClose(reason)
+    }
+  }
+  event(name, data) {
+    this.notify(name, { threadId: 'thread', turnId: 'turn', ...data })
+  }
+  complete(status = 'completed') {
+    this.event('turn/completed', { turn: { id: 'turn', status, items: [] } })
+  }
+  async call(method, params) {
+    this.calls.push({ method, params })
+    switch (method) {
+      case 'account/read':
+        return { account: this.account ? { type: this.account, accountId: this.accountIdentity } : null }
+      case 'account/rateLimits/read':
+        if (this.readLimits) return this.readLimits()
+        return { ordinaryUsageAllowed: this.allowed }
+      case 'skills/list':
+        return {
+          data: [
+            {
+              skills: [
+                {
+                  name: 'demo',
+                  path: '/fixture/skill.md',
+                  description: 'demo',
+                  scope: 'repo',
+                  enabled: true,
+                },
+                { name: 'off', path: '/off', enabled: false },
+              ],
+            },
+          ],
+        }
+      case 'app/installed':
+        return { apps: [{ id: 'demo-app', runtimeName: 'Demo App', enabled: true, callable: true }] }
+      case 'plugin/installed':
+        return {
+          marketplaces: [
+            { plugins: [{ id: 'demo@vendor', name: 'demo', installed: true, enabled: true }] },
+          ],
+        }
+      case 'model/list': {
+        const name = params.cursor ? 'second' : 'first'
+        return {
+          data: [
+            {
+              model: name,
+              hidden: !!this.hideSecond && name === 'second',
+              inputModalities: name === 'second' ? ['text', 'image', 'audio'] : ['text', 'image'],
+              serviceTiers: [{ id: 'priority', name: 'Fast', description: 'Higher usage' }],
+              displayName: name,
+              isDefault: name === 'first',
+              description: 'Test',
+              defaultReasoningEffort: 'medium',
+              supportedReasoningEfforts: ['low', 'medium', 'high'].map((reasoningEffort) => ({
+                reasoningEffort,
+                description: 'Test',
+              })),
+            },
+          ],
+          nextCursor: params.cursor ? null : 'more',
+        }
+      }
+      case 'thread/resume':
+      case 'thread/start':
+        return {
+          thread: { id: 'thread' },
+          model: params.model,
+          modelProvider: this.forceProvider ?? params.modelProvider,
+          sandbox: { type: 'readOnly' },
+          approvalPolicy: params.approvalPolicy,
+          approvalsReviewer: params.approvalsReviewer,
+        }
+      case 'turn/start': {
+        this.event('turn/started', { turn: { id: 'turn' } })
+        if (this.syntheticApproval && this.provider === 'openai')
+          this.approval = request(this, commandMethod, { command: 'echo test' })
+        if (this.early) this.complete()
+        return { turn: { id: 'turn', status: 'inProgress' } }
+      }
+      case 'turn/steer':
+        return { turnId: 'turn' }
+      case 'turn/interrupt':
+        this.complete('interrupted')
+        return {}
+      default:
+        throw Error('Unexpected method ' + method)
+    }
+  }
+}
+async function fixture(t, overrides = {}) {
+  const logs = mkdtempSync(join(tmpdir(), 'headless-'))
+  const connections = []
+  const runs = new Runs({
+    quotaIntervalMs: overrides.quotaIntervalMs,
+    manualRequests: overrides.manualRequests ?? false,
+    workspace: process.cwd(),
+    sandbox: 'read-only',
+    logs,
+    localModels: overrides.localModels,
+    connect: (_, provider, model) => {
+      const rpc = Object.assign(new FakeCodex(), overrides, { provider, model })
+      connections.push(rpc)
+      return rpc
+    },
+  })
+  const access = new Access(logs)
+  const options = { runs, token: 'local-test-token', access }
+  const app = build(options)
+  const baseUrl = await app.listen({ host: '127.0.0.1', port: 0 })
+  t.after(async () => {
+    runs.close()
+    await app.close()
+    rmSync(logs, { recursive: true, force: true })
+  })
+  return {
+    baseUrl,
+    access,
+    connections,
+    runs,
+    logs,
+    client: new CodexClient({ baseUrl, token: options.token }),
+  }
+}
+
+test('OpenAPI validates and local Swagger assets are available', async (t) => {
+  const { baseUrl, client } = await fixture(t)
+  await SwaggerParser.validate('openapi.json')
+  const spec = JSON.parse(readFileSync('openapi.json', 'utf8'))
+  assert.deepEqual(await (await fetch(baseUrl + '/openapi.json')).json(), spec)
+  assert.equal((await client.health()).status, 'ok')
+  for (const path of ['/docs', '/docs/init.js', '/docs/swagger-ui.css', '/docs/swagger-ui-bundle.js']) {
+    assert.equal((await fetch(baseUrl + path)).status, 200)
+  }
+})
+test('local access controls and strict input validation', async (t) => {
+  const { baseUrl, client, connections } = await fixture(t)
+  assert.equal((await fetch(baseUrl + '/v1/models')).status, 401)
+  assert.equal(
+    (await fetch(baseUrl + '/v1/models', { headers: { Origin: 'https://example.org' } })).status,
+    403,
+  )
+  for (const body of [
+    {},
+    { prompt: ' ' },
+    { prompt: 5 },
+    { prompt: 'x', apiKey: 'forbidden' },
+    { prompt: 'x', cwd: '/' },
+  ]) {
+    await assert.rejects(client.startRun(body), { status: 400 })
+  }
+  assert.equal(connections.length, 0)
+  assert.deepEqual(
+    codexEnvironment({
+      OPENAI_API_KEY: 'x',
+      CODEX_API_KEY: 'x',
+      CODEX_ACCESS_TOKEN: 'x',
+      OPENAI_BASE_URL: 'x',
+      PATH: 'bin',
+    }),
+    { PATH: 'bin' },
+  )
+})
+for (const [overrides, status] of [
+  [{ account: 'apiKey' }, 403],
+  [{ account: null }, 403],
+  [{ allowed: false }, 429],
+  [{ allowed: null }, 503],
+]) {
+  test('refuses disallowed sessions ' + JSON.stringify(overrides), async (t) => {
+    const { client, connections, runs } = await fixture(t, overrides)
+    await assert.rejects(client.startRun({ prompt: 'x' }), { status })
+    assert.ok(!connections[0].calls.some((c) => c.method === 'turn/start'))
+    assert.equal(runs.clients.size, 0)
+  })
+}
+test('live catalog, model/level validation and cancel', async (t) => {
+  const { client, connections } = await fixture(t)
+  assert.deepEqual(
+    (await client.listModels()).map((m) => m.id),
+    ['first', 'second'],
+  )
+  await assert.rejects(client.startRun({ prompt: 'x', model: 'unknown' }), { status: 400 })
+  await assert.rejects(client.startRun({ prompt: 'x', effort: 'ultra' }), { status: 400 })
+  const run = await client.startRun({ prompt: 'x', model: 'second', effort: 'High' })
+  assert.equal(run.effort, 'high')
+  assert.equal(run.model, 'second')
+  assert.equal((await client.cancelRun(run.id)).status, 'cancelled')
+  assert.deepEqual(connections.at(-1).calls.at(-1).params, { threadId: 'thread', turnId: 'turn' })
+  await assert.rejects(client.steerRun(run.id, 'late'), { status: 409 })
+})
+test('steering targets the live turn, activity is replayable, logs exclude text', async (t) => {
+  const { client, connections, logs, runs } = await fixture(t)
+  const run = await client.startRun({ prompt: 'private-prompt', effort: 'Light' })
+  assert.equal(run.effort, 'low')
+  const rpc = connections[0]
+  await client.steerRun(run.id, 'private-steer')
+  assert.equal(rpc.calls.at(-1).params.expectedTurnId, 'turn')
+  rpc.event('item/started', { item: { type: 'commandExecution', id: 'cmd', command: 'secret-shell' } })
+  rpc.event('item/agentMessage/delta', { itemId: 'reply', delta: 'private-answer' })
+  rpc.event('item/completed', { item: { type: 'agentMessage', id: 'reply', text: 'private-answer' } })
+  const file = join(logs, run.id + '.jsonl')
+  assert.match(readFileSync(file, 'utf8'), /commandExecution/)
+  const waiting = client.wait(run.id)
+  rpc.complete()
+  assert.equal((await waiting).output, 'private-answer')
+  assert.equal(runs.clients.size, 0)
+  const first = await client.listEvents(run.id, { limit: 2 })
+  assert.equal(first.hasMore, true)
+  const rest = await Array.fromAsync(client.streamEvents(run.id, { after: first.nextAfter }))
+  assert.equal(rest.at(-1).type, 'run.completed')
+  assert.equal(rest.find((e) => e.type === 'message.delta').text, 'private-answer')
+  assert.doesNotMatch(readFileSync(file, 'utf8'), /private-|secret-shell/)
+  assert.equal((await client.listRuns()).length, 1)
+  await assert.rejects(client.listEvents(run.id, { after: 999 }), { status: 400 })
+})
+test('handles early completion and child failure without leaking capacity', async (t) => {
+  const { client, runs, connections } = await fixture(t, { early: true })
+  assert.equal((await client.startRun({ prompt: 'x' })).status, 'completed')
+  assert.equal(runs.clients.size, 0)
+  const next = await fixture(t)
+  const run = await next.client.startRun({ prompt: 'x' })
+  next.connections[0].close('unexpected exit')
+  assert.equal((await next.client.getRun(run.id)).status, 'failed')
+  assert.ok(connections[0].closed)
+})
+
+test('picker vs full catalog, modality, tier and untrusted path validation', async (t) => {
+  const { client, connections } = await fixture(t, { hideSecond: true })
+  assert.equal((await client.listModels()).length, 1)
+  const full = await client.listModels({ includeHidden: true })
+  assert.equal(full[1].hidden, true)
+  assert.equal(connections.at(-1).calls.at(-1).params.includeHidden, true)
+  for (const opts of [
+    { model: 'second' },
+    { skills: ['off'] },
+    { mentions: ['file:///anything'] },
+    { skills: ['../../secret'] },
+    { serviceTier: 'invalid' },
+    { attachments: [{ path: '/etc/passwd' }] },
+    { attachments: [{ name: '../token', text: 'x' }] },
+    { attachments: [{ name: 'f.png', base64: 'aGVsbG8=' }] },
+    { attachments: [{ name: 'f.mp3', base64: 'SUQz' }] },
+  ]) {
+    await assert.rejects(client.startRun({ prompt: 'x', ...opts }), { status: 400 })
+  }
+  assert.ok(!connections.flatMap((r) => r.calls).some((c) => c.method === 'turn/start'))
+})
+
+test('native skills, app mentions, upload lifecycle and rich steering', async (t) => {
+  const { client, connections, logs } = await fixture(t)
+  assert.equal((await client.listSkills())[0].path, undefined)
+  assert.equal((await client.listIntegrations()).length, 2)
+  const upload = await client.uploadFile('notes.md', new Blob(['SECRET_TEXT']))
+  assert.equal(upload.kind, 'text')
+  const run = await client.startRun({
+    prompt: 'read',
+    model: 'second',
+    skills: ['demo'],
+    mentions: ['demo-app', 'demo@vendor'],
+    attachments: [{ uploadId: upload.id }],
+    serviceTier: 'priority',
+    verbosity: 'low',
+    webSearch: 'disabled',
+    reasoningSummary: 'auto',
+  })
+  const rpc = connections.at(-1)
+  const start = rpc.calls.at(-1).params
+  assert.equal(start.serviceTierForTurn, 'priority')
+  assert.equal(start.summary, 'auto')
+  assert.deepEqual(
+    start.input.map((i) => i.type),
+    ['text', 'skill', 'mention', 'mention', 'text'],
+  )
+  assert.equal(start.input[1].path, '/fixture/skill.md')
+  assert.equal(start.input[2].path, 'app://demo-app')
+  assert.match(start.input.at(-1).text, /SECRET_TEXT/)
+  assert.deepEqual(rpc.calls.find((c) => c.method === 'thread/start').params.config, {
+    model_verbosity: 'low',
+    web_search: 'disabled',
+  })
+  await client.steerRun(run.id, {
+    message: 'revise',
+    skills: ['demo'],
+    attachments: [
+      { name: 'x.mp3', base64: 'SUQz' },
+      { name: 'image.png', detail: 'low', base64: 'iVBORw0KGgo=' },
+    ],
+  })
+  assert.equal(rpc.calls.at(-1).params.expectedTurnId, 'turn')
+  assert.equal(rpc.calls.at(-1).params.input.at(-1).detail, 'low')
+  assert.equal(rpc.calls.at(-1).params.input.at(-3).type, 'audio')
+  await client.deleteUpload(upload.id)
+  await assert.rejects(
+    client.steerRun(run.id, { message: 'x', attachments: [{ uploadId: upload.id }] }),
+    { status: 404 },
+  )
+  rpc.complete()
+  assert.doesNotMatch(
+    readFileSync(join(logs, run.id + '.jsonl'), 'utf8'),
+    /SECRET_TEXT|fixture|notes.md|image.png|demo-app/,
+  )
+})
+
+test('parsed structured response, thread usage and latest-run continuation', async (t) => {
+  const { client, connections } = await fixture(t)
+  const schema = {
+    type: 'object',
+    properties: { x: { type: 'string' } },
+    required: ['x'],
+    additionalProperties: false,
+  }
+  const r = await client.startRun({ prompt: 'x', persist: true, outputSchema: schema })
+  const rpc = connections[0]
+  assert.deepEqual(rpc.calls.at(-1).params.outputSchema, schema)
+  await assert.rejects(client.startRun({ prompt: 'follow', previousRunId: r.id }), { status: 409 })
+  rpc.event('item/completed', { item: { id: 'reply', type: 'agentMessage', text: '{"x":"y"}' } })
+  rpc.event('thread/tokenUsage/updated', {
+    tokenUsage: { total: { inputTokens: 2, outputTokens: 1, totalTokens: 3 } },
+  })
+  rpc.complete()
+  const finished = await client.wait(r.id)
+  assert.deepEqual(finished.result, { x: 'y' })
+  assert.equal(finished.usage.totalTokens, 3)
+  await client.startRun({ prompt: 'follow', previousRunId: r.id })
+  assert.equal(
+    connections[1].calls.find((c) => c.method === 'thread/resume').params.threadId,
+    r.threadId,
+  )
+  await assert.rejects(client.startRun({ prompt: 'follow', previousRunId: r.id }), { status: 409 })
+})
+test('multipart file limit, text and invalid documents', async (t) => {
+  const { client } = await fixture(t)
+  await assert.rejects(client.uploadFile('notes.txt', new Blob(['a'.repeat(256001)])), { status: 413 })
+  await assert.rejects(client.uploadFile('notes.txt', new Blob([new Uint8Array(8388609)])), {
+    status: 413,
+  })
+  await assert.rejects(client.uploadFile('broken.docx', new Blob(['bad'])), { status: 400 })
+})
+test('extracts Office text including shared strings and numeric slide order', async (t) => {
+  const { client, runs } = await fixture(t)
+  for (const [ext, files, expected] of [
+    ['docx', { 'word/document.xml': '<p><t>Word &amp; text</t></p>' }, 'Word & text'],
+    [
+      'pptx',
+      { 'ppt/slides/slide10.xml': '<t>end</t>', 'ppt/slides/slide2.xml': '<t>start</t>' },
+      'start\nend',
+    ],
+    [
+      'xlsx',
+      {
+        'xl/sharedStrings.xml': '<si><t>Total</t></si>',
+        'xl/worksheets/sheet1.xml': '<row><c t="s" r="A1"><v>0</v></c><c r="B1"><v>21</v></c></row>',
+      },
+      'A1=Total\tB1=21',
+    ],
+  ]) {
+    const bytes = zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, strToU8(v)])))
+    const upload = await client.uploadFile('test.' + ext, new Blob([bytes]))
+    assert.equal(runs.uploads.get(upload.id).text, expected)
+  }
+})
+test('PDF text is available without invoking shell tools', async (t) => {
+  const { client, runs } = await fixture(t)
+  let pdf = '%PDF-1.4\n'
+  const content = 'BT /F1 12 Tf 10 20 Td (Hello local document) Tj ET'
+  const parts = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 240 80] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Length ' + content.length + ' >>\nstream\n' + content + '\nendstream',
+  ]
+  let xref = 'xref\n0 6\n0000000000 65535 f \n'
+  for (const [i, part] of parts.entries()) {
+    xref += String(pdf.length).padStart(10, '0') + ' 00000 n \n'
+    pdf += i + 1 + ' 0 obj\n' + part + '\nendobj\n'
+  }
+  pdf += xref + 'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n' + pdf.length + '\n%%EOF'
+  const upload = await client.uploadFile('hello.pdf', new Blob([pdf]))
+  assert.match(runs.uploads.get(upload.id).text, /Hello local document/)
+})
+test('optional wait and native plan mode', async (t) => {
+  const { client, connections } = await fixture(t)
+  const request = client.startRun({ prompt: 'plan', mode: 'plan' }, { waitSeconds: 3 })
+  const until = Date.now() + 1500
+  while (!connections[0]?.calls.some((c) => c.method === 'turn/start') && Date.now() < until)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  const rpc = connections[0]
+  assert.equal(rpc.calls.at(-1).params.collaborationMode.mode, 'plan')
+  rpc.event('item/completed', { item: { type: 'plan', id: 'plan', text: 'Check inputs.' } })
+  rpc.complete()
+  const result = await request
+  assert.equal(result.status, 'completed')
+  assert.equal(result.output, 'Check inputs.')
+  await assert.rejects(client.startRun({ prompt: 'test' }, { waitSeconds: 121 }), { status: 400 })
+})
+
+function request(rpc, method, extra = {}, id = 42) {
+  const received = []
+  rpc.onRequest(
+    { id, method, params: { itemId: 'item', threadId: 'thread', turnId: 'turn', ...extra } },
+    (value) => received.push(value),
+  )
+  return received
+}
+const commandMethod = 'item/commandExecution/requestApproval'
+const questionMethod = 'item/tool/requestUserInput'
+const permissionMethod = 'item/permissions/requestApproval'
+const manual = { prompt: 'test', interaction: 'manual' }
+
+test('two opt-ins required and default never approves', async (t) => {
+  const { client, connections } = await fixture(t)
+  await assert.rejects(client.startRun(manual), { status: 403 })
+  await client.startRun({ prompt: 'x' })
+  const rpc = connections[0]
+  assert.equal(rpc.calls.find((c) => c.method === 'thread/start').params.approvalPolicy, 'never')
+  assert.deepEqual(request(rpc, commandMethod, { command: 'test' }), [{ decision: 'decline' }])
+  const enabled = await fixture(t, { manualRequests: true })
+  await enabled.client.startRun({ prompt: 'x' })
+  assert.deepEqual(
+    request(enabled.connections[0], permissionMethod, { permissions: { network: { enabled: true } } }),
+    [{ permissions: {}, scope: 'turn' }],
+  )
+})
+test('manual approvals are single use, scoped and absent from logs', async (t) => {
+  const { client, connections, logs } = await fixture(t, { manualRequests: true })
+  const run = await client.startRun(manual)
+  const rpc = connections[0]
+  const start = rpc.calls.find((c) => c.method === 'thread/start').params
+  assert.equal(start.approvalPolicy, 'on-request')
+  assert.equal(start.approvalsReviewer, 'user')
+  const response = request(rpc, commandMethod, { command: 'echo PRIVATE_COMMAND' })
+  assert.equal((await client.wait(run.id)).pendingRequests, 1)
+  const [q] = await client.listRequests(run.id)
+  assert.equal(q.details.command, 'echo PRIVATE_COMMAND')
+  await assert.rejects(
+    client.respondToRequest(run.id, q.id, { decision: 'approve', command: 'different' }),
+    { status: 400 },
+  )
+  await client.respondToRequest(run.id, q.id, { decision: 'approve' })
+  assert.deepEqual(response, [{ decision: 'accept' }])
+  await assert.rejects(client.respondToRequest(run.id, q.id, { decision: 'approve' }), { status: 409 })
+  const permission = request(rpc, permissionMethod, {
+    permissions: { network: { enabled: true }, fileSystem: null },
+  })
+  const [p] = await client.listRequests(run.id)
+  await client.respondToRequest(run.id, p.id, { decision: 'approve' })
+  assert.deepEqual(permission, [{ permissions: { network: { enabled: true } }, scope: 'turn' }])
+  const changes = [{ path: 'foo', diff: 'PRIVATE_PATCH', kind: { type: 'add' } }]
+  rpc.event('item/started', { item: { id: 'item', type: 'fileChange', changes } })
+  const file = request(rpc, 'item/fileChange/requestApproval')
+  const [f] = await client.listRequests(run.id)
+  assert.deepEqual(f.details.changes, changes)
+  await client.respondToRequest(run.id, f.id, { decision: 'decline' })
+  assert.deepEqual(file, [{ decision: 'decline' }])
+  assert.doesNotMatch(
+    readFileSync(join(logs, run.id + '.jsonl'), 'utf8'),
+    /PRIVATE_COMMAND|PRIVATE_PATCH/,
+  )
+})
+test('both question transports, resolution, unsupported requests and cleanup', async (t) => {
+  const { client, connections } = await fixture(t, { manualRequests: true })
+  const run = await client.startRun(manual)
+  const rpc = connections[0]
+  const questions = [
+    {
+      id: 'format',
+      question: 'format?',
+      isOther: false,
+      isSecret: false,
+      options: [{ label: 'CSV', description: 'table' }],
+    },
+  ]
+  const response = request(rpc, questionMethod, { questions })
+  const [q] = await client.listRequests(run.id)
+  await assert.rejects(client.respondToRequest(run.id, q.id, { decision: 'approve' }), { status: 400 })
+  await assert.rejects(
+    client.respondToRequest(run.id, q.id, { decision: 'answer', answers: { format: 'other' } }),
+    { status: 400 },
+  )
+  await client.respondToRequest(run.id, q.id, { decision: 'answer', answers: { format: 'CSV' } })
+  assert.deepEqual(response, [{ answers: { format: { answers: ['CSV'] } } }])
+  rpc.event('item/completed', {
+    item: {
+      id: 'qa',
+      type: 'agentMessage',
+      delivery: 'async',
+      questions: [{ title: 'format?', options: ['CSV'] }],
+      text: 'format?',
+    },
+  })
+  const [a] = await client.listRequests(run.id)
+  await client.respondToRequest(run.id, a.id, { decision: 'answer', answers: { q1: 'CSV' } })
+  assert.equal(rpc.calls.at(-1).method, 'turn/steer')
+  assert.deepEqual(request(rpc, questionMethod, { questions: [{ ...questions[0], isSecret: true }] }), [
+    { answers: {} },
+  ])
+  assert.equal(request(rpc, 'mcpServer/elicitation/request')[0].action, 'decline')
+  const stale = request(rpc, commandMethod, { command: 'old' })
+  rpc.event('serverRequest/resolved', { requestId: 42 })
+  assert.equal((await client.listRequests(run.id)).length, 0)
+  assert.equal(stale.length, 0)
+  const pending = request(rpc, commandMethod, { command: 'new' })
+  await client.cancelRun(run.id)
+  assert.deepEqual(pending, [{ decision: 'decline' }])
+})
+test('unanswered requests automatically decline and stale replies fail', async (t) => {
+  const { client, connections } = await fixture(t, { manualRequests: true })
+  const run = await client.startRun({ ...manual, requestTimeoutSeconds: 5 })
+  const reply = request(connections[0], commandMethod, { command: 'echo test' })
+  const [q] = await client.listRequests(run.id)
+  await new Promise((resolve) => setTimeout(resolve, 5100))
+  assert.deepEqual(reply, [{ decision: 'decline' }])
+  assert.equal((await client.getRun(run.id)).pendingRequests, 0)
+  await assert.rejects(client.respondToRequest(run.id, q.id, { decision: 'approve' }), { status: 409 })
+})
+
+test('SDK sends multiple files and typed options in one run without caching uploads', async (t) => {
+  const { client, connections, runs } = await fixture(t, { early: true })
+  const run = await client.startRunWithFiles(
+    { prompt: 'Compare', model: 'second', effort: 'High', skills: ['demo'] },
+    [new File(['alpha'], 'one.txt'), new File(['beta'], 'two.md')],
+    { waitSeconds: 1 },
+  )
+  assert.equal(run.model, 'second')
+  assert.equal(run.status, 'completed')
+  assert.equal(run.interaction, 'none')
+  assert.equal(runs.uploads.files.size, 0)
+  const turn = connections.at(-1).calls.find((c) => c.method === 'turn/start').params
+  assert.equal(turn.effort, 'high')
+  assert.equal(turn.input[1].type, 'skill')
+  assert.match(turn.input[2].text, /one.txt.*alpha/)
+  assert.match(turn.input[3].text, /two.md.*beta/)
+})
+
+test('multipart validates files, limits and Start fields before starting Codex', async (t) => {
+  const { baseUrl, connections } = await fixture(t)
+  async function send(options, files = ['abc'], prompt = 'go') {
+    const data = new FormData()
+    for (const content of files) data.append('files', new Blob([content]), 'notes.txt')
+    if (prompt) data.append('prompt', prompt)
+    if (options !== undefined) data.append('options', options)
+    const res = await fetch(baseUrl + '/v1/runs', {
+      method: 'POST',
+      body: data,
+      headers: { authorization: 'Bearer local-test-token' },
+    })
+    await res.json()
+    return res.status
+  }
+  assert.equal(await send('{'), 400)
+  assert.equal(await send('{"extra":true}'), 400)
+  assert.equal(await send('{"persist":"true"}'), 400)
+  assert.equal(await send(undefined, []), 400)
+  assert.equal(await send(undefined, ['x'], ''), 400)
+  assert.equal(await send(undefined, ['']), 400)
+  assert.equal(await send(undefined, Array(11).fill('x')), 413)
+  assert.equal(await send(undefined, [new Uint8Array(8 * 1024 * 1024), 'x']), 413)
+  assert.equal(connections.length, 0)
+  assert.equal(await send(undefined, Array(10).fill('abc')), 202)
+})
+
+const localModels = () =>
+  ollamaModels(async (path, id) => {
+    if (path === 'tags')
+      return {
+        models: [
+          { name: 'plain:1', details: { format: 'gguf' } },
+          { name: 'nemotron-3.5-bolt:e4b' },
+          { name: 'code:latest' },
+          { name: 'remote:cloud' },
+          { name: 'proxy', remote_host: 'https://example.org' },
+          { name: 'cloudLink' },
+        ],
+      }
+    if (id === 'cloudLink') return { remote_model: 'remote' }
+    const capabilities =
+      id === 'plain:1'
+        ? ['completion', 'tools']
+        : id === 'code:latest'
+          ? ['completion']
+          : ['completion', 'tools', 'vision', 'thinking']
+    return { capabilities, model_info: { 'sample.context_length': 131072 } }
+  })
+
+test('provider discovery, defaults, selectable local tags and strict selection', async (t) => {
+  const { client, baseUrl } = await fixture(t, { localModels })
+  assert.deepEqual(
+    (await client.listProviders()).map((x) => x.id),
+    ['openai', 'ollama'],
+  )
+  assert.equal((await fetch(baseUrl + '/v1/providers')).status, 401)
+  assert.deepEqual(await client.listModels(), await client.listModels({ provider: 'openai' }))
+  const models = await client.listModels({ provider: 'ollama' })
+  assert.deepEqual(
+    models.map((m) => m.id),
+    ['plain:1', 'nemotron-3.5-bolt:e4b', 'code:latest'],
+  )
+  assert.equal(models[1].isDefault, true)
+  assert.equal(models[1].contextWindow, 65536)
+  assert.equal(models[2].selectable, false)
+  assert.deepEqual(
+    models[1].efforts.map((e) => e.id),
+    ['none', 'high'],
+  )
+  assert.deepEqual(
+    models[0].efforts.map((e) => e.id),
+    ['none'],
+  )
+  await assert.rejects(client.listModels({ provider: 'fake' }), { status: 400 })
+  for (const req of [
+    { provider: 'fake' },
+    { model: 'plain:1' },
+    { provider: 'ollama', model: 'code:latest' },
+    { provider: 'ollama', model: 'first' },
+    { provider: 'ollama', effort: 'Medium' },
+    { provider: 'ollama', webSearch: 'live' },
+    { provider: 'ollama', mentions: ['demo-app'] },
+    { provider: 'ollama', serviceTier: 'priority' },
+  ])
+    await assert.rejects(client.startRun({ prompt: 'go', ...req }), { status: 400 })
+  const r = await client.startRun({ prompt: 'go' })
+  assert.equal(r.provider, 'openai')
+})
+
+test('Ollama multipart, steering and continuation stay local without ChatGPT', async (t) => {
+  const { client, connections } = await fixture(t, { localModels, account: null, allowed: false })
+  const r = await client.startRunWithFiles(
+    { prompt: 'check', provider: 'ollama', persist: true, effort: 'None' },
+    [new File(['local text'], 'note.txt')],
+  )
+  assert.equal(r.provider, 'ollama')
+  assert.equal(r.model, 'nemotron-3.5-bolt:e4b')
+  assert.equal(r.effort, 'none')
+  assert.equal(
+    connections[0].calls.find((c) => c.method === 'thread/start').params.modelProvider,
+    'headless_ollama',
+  )
+  assert.match(
+    connections[0].calls.find((c) => c.method === 'turn/start').params.input.at(-1).text,
+    /local text/,
+  )
+  await client.steerRun(r.id, 'shorten')
+  await assert.rejects(client.steerRun(r.id, { message: 'x', mentions: ['app'] }), { status: 400 })
+  connections[0].complete()
+  await assert.rejects(client.startRun({ prompt: 'more', previousRunId: r.id, provider: 'openai' }), {
+    status: 400,
+  })
+  const continued = await client.startRun({ prompt: 'more', previousRunId: r.id })
+  assert.equal(continued.provider, 'ollama')
+  assert.equal(continued.model, r.model)
+  assert.equal((await client.listEvents(r.id)).events[0].provider, 'ollama')
+  assert(
+    !connections.some((rpc) =>
+      rpc.calls.some((c) => c.method.startsWith('account/') || c.method === 'model/list'),
+    ),
+  )
+  await assert.rejects(client.startRun({ prompt: 'go', provider: 'openai' }), { status: 403 })
+})
+
+test('wrong provider confirmation blocks the turn, with no fallback', async (t) => {
+  const { client, connections } = await fixture(t, { localModels, forceProvider: 'openai' })
+  await assert.rejects(client.startRun({ provider: 'ollama', prompt: 'go' }), { status: 503 })
+  assert(!connections[0].calls.some((c) => c.method === 'turn/start'))
+})
+test('local launch pins loopback, caps context and cleans up per-run catalog', async () => {
+  const model = (await localModels())[0]
+  const { args, cleanup } = localLaunch(model)
+  const path = JSON.parse(args.find((a) => a.startsWith('model_catalog_json=')).split('=')[1])
+  try {
+    assert(args.some((v) => v.includes('http://127.0.0.1:11434/v1/')))
+    assert(args.includes('apps') && args.includes('multi_agent'))
+    assert.equal(JSON.parse(readFileSync(path)).models[0].slug, model.id)
+  } finally {
+    cleanup()
+  }
+  assert.throws(() => readFileSync(path), { code: 'ENOENT' })
+})
+
+test('Ollama window is per request across JSON, multipart and logs', async (t) => {
+  const catalog = await localModels()
+  const { client, connections, logs } = await fixture(t, {
+    localModels: async () => catalog,
+    early: true,
+  })
+  const base = { prompt: 'test', provider: 'ollama' }
+  const [custom, standard] = await Promise.all([
+    client.startRun({ ...base, contextWindow: 131072, persist: true }),
+    client.startRun(base),
+  ])
+  assert.equal(custom.contextWindow, 131072)
+  assert.equal(standard.contextWindow, 65536)
+  assert.equal((await client.getRun(custom.id)).contextWindow, 131072)
+  assert.equal((await client.listEvents(custom.id)).events[0].contextWindow, 131072)
+  assert.equal(
+    JSON.parse(readFileSync(join(logs, custom.id + '.jsonl'), 'utf8').split('\n')[0]).contextWindow,
+    131072,
+  )
+  const catalogAfter = await client.listModels({ provider: 'ollama' })
+  assert.equal(catalogAfter[1].contextWindow, 65536)
+  assert.equal(catalogAfter[1].maxContextWindow, 131072)
+  const upload = await client.startRunWithFiles({ ...base, contextWindow: 32768 }, [
+    new File(['abc'], 'a.txt'),
+  ])
+  assert.equal(upload.contextWindow, 32768)
+  const model = connections.at(-1).model
+  assert.equal(model.contextWindow, 32768)
+  const { args, cleanup } = localLaunch(model)
+  try {
+    assert(args.includes('model_context_window=32768'))
+    const path = JSON.parse(args.find((a) => a.startsWith('model_catalog_json=')).split('=')[1])
+    assert.equal(JSON.parse(readFileSync(path)).models[0].context_window, 32768)
+  } finally {
+    cleanup()
+  }
+})
+
+test('Ollama overrides do not persist on a saved thread', async (t) => {
+  const { client, connections } = await fixture(t, { localModels })
+  const r = await client.startRun({
+    prompt: 'start',
+    provider: 'ollama',
+    persist: true,
+    contextWindow: 100000,
+  })
+  connections[0].complete()
+  const next = await client.startRun({ prompt: 'more', previousRunId: r.id })
+  assert.equal(next.contextWindow, 65536)
+  connections[1].complete()
+  const last = await client.startRun({ prompt: 'again', previousRunId: next.id, contextWindow: 90000 })
+  assert.equal(last.contextWindow, 90000)
+})
+
+test('invalid context windows are rejected before starting a CLI process', async (t) => {
+  const { client, connections } = await fixture(t, { localModels })
+  for (const contextWindow of [0, -1, 1.5, '32768', null, 131073, Number.MAX_SAFE_INTEGER + 1])
+    await assert.rejects(client.startRun({ prompt: 'x', provider: 'ollama', contextWindow }), {
+      status: 400,
+    })
+  await assert.rejects(
+    client.startRunWithFiles({ prompt: 'x', provider: 'ollama', contextWindow: 131073 }, [
+      new File(['example'], 'a.txt'),
+    ]),
+    { status: 400 },
+  )
+  await assert.rejects(client.startRun({ prompt: 'x', contextWindow: 4096 }), { status: 400 })
+  assert.equal(connections.length, 0)
+  assert.equal((await client.startRun({ prompt: 'x' })).contextWindow, undefined)
+})
+
+test('small and unknown native context limits keep conservative model defaults', async (t) => {
+  const catalog = await ollamaModels(async (path, id) =>
+    path === 'tags'
+      ? { models: [{ name: 'small' }, { name: 'unknown' }] }
+      : {
+          model_info:
+            id === 'small'
+              ? {
+                  'vision.context_length': 1024,
+                  'general.architecture': 'text',
+                  'text.context_length': 32768,
+                }
+              : {},
+          capabilities: ['completion', 'tools'],
+        },
+  )
+  assert.deepEqual(
+    catalog.map((m) => [m.contextWindow, m.maxContextWindow]),
+    [
+      [32768, 32768],
+      [65536, 65536],
+    ],
+  )
+  const { client } = await fixture(t, { localModels: async () => catalog })
+  for (const m of catalog) {
+    const base = { prompt: 'x', provider: 'ollama', model: m.id }
+    assert.equal((await client.startRun(base)).contextWindow, m.contextWindow)
+    await assert.rejects(client.startRun({ ...base, contextWindow: m.maxContextWindow + 1 }), {
+      status: 400,
+    })
+  }
+})
+
+test('subscription quota checks auth, shares the cache and redacts unrelated data', async (t) => {
+  let used = 42
+  const { client, baseUrl, connections, runs } = await fixture(t, {
+    readLimits: () => ({
+      accountId: 'private-id',
+      rateLimitResetCredits: [{ id: 'private-credit' }],
+      ordinaryUsageAllowed: false,
+      rateLimits: { limitId: 'other', primary: { usedPercent: 10, windowDurationMins: 300 } },
+      rateLimitsByLimitId: {
+        codex: {
+          credits: { balance: 1234 },
+          primary: { windowDurationMins: 10080, usedPercent: 100, resetsAt: 1800000000 },
+          secondary: { windowDurationMins: 300, usedPercent: used++, resetsAt: 1790000000 },
+        },
+      },
+    }),
+  })
+  assert.equal((await fetch(baseUrl + '/v1/quota')).status, 401)
+  await assert.rejects(client.getQuota({ provider: 'ollama' }), { status: 400 })
+  assert.equal(connections.length, 0)
+  const q = await client.getQuota()
+  assert.deepEqual(q, {
+    provider: 'openai',
+    fetchedAt: new Date(q.fetchedAt).toISOString(),
+    ordinaryUsageAllowed: false,
+    fiveHour: {
+      windowDurationMins: 300,
+      usedPercent: 42,
+      remainingPercent: 58,
+      resetsAt: new Date(1790000000000).toISOString(),
+    },
+    weekly: {
+      windowDurationMins: 10080,
+      usedPercent: 100,
+      remainingPercent: 0,
+      resetsAt: new Date(1800000000000).toISOString(),
+    },
+  })
+  const second = await client.api.GET('/v1/quota', { params: { query: { provider: 'openai' } } })
+  assert.equal(second.response.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(second.data, q)
+  assert.equal(connections.length, 1)
+  assert.deepEqual(await client.getQuotaHistory(), { samples: [q], nextBefore: null })
+  assert.equal((await client.getQuota({ refresh: true })).fiveHour.usedPercent, 43)
+  assert.equal(connections.length, 2)
+  for (const rpc of connections)
+    assert.deepEqual(
+      rpc.calls.map((x) => x.method),
+      ['account/read', 'account/rateLimits/read'],
+    )
+  assert.equal(runs.clients.size, 0)
+  assert.deepEqual(await client.listRuns(), [])
+})
+
+test('quota handles older snapshots, unavailable fields, fractional values and other buckets', async (t) => {
+  const values = [
+    {
+      rateLimits: {
+        primary: { windowDurationMins: 300, usedPercent: 99.9 },
+        secondary: { windowDurationMins: 60, usedPercent: 32 },
+      },
+    },
+    { rateLimits: { limitId: 'other', primary: { windowDurationMins: 300, usedPercent: 2 } } },
+    {
+      rateLimitsByLimitId: {
+        codex: {
+          primary: { windowDurationMins: 300, usedPercent: 0, resetsAt: null },
+          secondary: { windowDurationMins: 10080, usedPercent: null },
+        },
+      },
+    },
+  ]
+  const { client } = await fixture(t, { readLimits: () => values.shift() })
+  const first = await client.getQuota()
+  assert.equal(first.ordinaryUsageAllowed, null)
+  assert.equal(first.weekly, null)
+  assert.equal(first.fiveHour.remainingPercent, 0.1)
+  assert.equal(first.fiveHour.resetsAt, null)
+  const unrelated = await client.getQuota({ refresh: true })
+  assert.equal(unrelated.fiveHour, null)
+  assert.equal(unrelated.weekly, null)
+  const last = await client.getQuota({ refresh: true })
+  assert.equal(last.fiveHour.remainingPercent, 100)
+  assert.equal(last.fiveHour.resetsAt, null)
+  assert.equal(last.weekly, null)
+})
+
+test('quota refuses API-key sessions and fails safely on upstream errors', async (t) => {
+  const { client, connections } = await fixture(t, { account: 'apiKey' })
+  await assert.rejects(client.getQuota(), { status: 403 })
+  assert.deepEqual(
+    connections[0].calls.map((x) => x.method),
+    ['account/read'],
+  )
+  const broken = await fixture(t, {
+    readLimits: () => {
+      throw Error('sensitive upstream response')
+    },
+  })
+  await assert.rejects(broken.client.getQuota(), {
+    status: 502,
+    message: 'Could not retrieve the Codex subscription limits.',
+  })
+  assert.equal(broken.runs.clients.size, 0)
+})
+
+function limits(usedPercent) {
+  return {
+    ordinaryUsageAllowed: true,
+    rateLimits: { primary: { usedPercent, windowDurationMins: 300 } },
+  }
+}
+
+test('quota routes require local auth, support only OpenAI and validate queries', async (t) => {
+  const { client, baseUrl, connections } = await fixture(t)
+  for (const path of ['/v1/quota/history', '/v1/quota/stream'])
+    assert.equal((await fetch(baseUrl + path)).status, 401)
+  await assert.rejects(client.streamQuota({ provider: 'ollama' }).next(), { status: 400 })
+  for (const query of [
+    { provider: 'ollama' },
+    { limit: 0 },
+    { limit: 501 },
+    { before: -1 },
+    { before: 0 },
+    { before: 1.5 },
+    { refresh: true },
+  ])
+    await assert.rejects(client.getQuotaHistory(query), { status: 400 })
+  await assert.rejects(client.getQuota({ refresh: 'yes' }), { status: 400 })
+  assert.deepEqual(await client.getQuotaHistory(), { samples: [], nextBefore: null })
+  assert.equal(connections.length, 0)
+})
+
+test('shared remote reads, expiration without idle polling and persistent history cursors', async (t) => {
+  let count = 0
+  const { client, baseUrl, logs, runs } = await fixture(t, {
+    quotaIntervalMs: 100,
+    async readLimits() {
+      await delay(40)
+      return limits(++count)
+    },
+  })
+  const other = new CodexClient({ baseUrl, token: 'local-test-token' })
+  const [a, b, c] = await Promise.all([
+    client.getQuota(),
+    other.getQuota({ refresh: true }),
+    client.getQuota({ refresh: true }),
+  ])
+  assert.deepEqual(a, b)
+  assert.deepEqual(b, c)
+  await delay(130)
+  assert.equal(count, 1)
+  const second = await other.getQuota({ refresh: false })
+  assert.equal(second.fiveHour.usedPercent, 2)
+  const first = await client.getQuotaHistory({ limit: 1 })
+  assert.deepEqual(first.samples, [second])
+  assert.ok(first.nextBefore)
+  const third = await client.getQuota({ refresh: true })
+  assert.deepEqual(await client.getQuotaHistory({ before: first.nextBefore }), {
+    samples: [a],
+    nextBefore: null,
+  })
+  runs.close()
+  const restarted = new Runs({ logs })
+  try {
+    assert.deepEqual(restarted.quota.history.page().samples, [])
+    restarted.quota.identify({ accountKey: runs.quota.history.accountKey })
+    assert.deepEqual(restarted.quota.history.page().samples, [third, second, a])
+    assert.equal(restarted.quota.latest, undefined)
+  } finally {
+    restarted.close()
+  }
+})
+
+test('SSE shares the timer, sends refresh failures safely, retries and stops when disconnected', async (t) => {
+  let count = 0
+  const { client, runs } = await fixture(t, {
+    quotaIntervalMs: 150,
+    readLimits() {
+      if (++count === 2) throw Error('secret response')
+      return limits(count)
+    },
+  })
+  const a = client.streamQuota({ signal: AbortSignal.timeout(5000) })
+  const b = client.streamQuota({ provider: 'openai', signal: AbortSignal.timeout(5000) })
+  const initial = (await a.next()).value
+  assert.equal(initial.type, 'quota.snapshot')
+  assert.deepEqual((await b.next()).value, initial)
+  const failure = (await a.next()).value
+  assert.equal(failure.type, 'quota.error')
+  assert.equal(failure.status, 502)
+  assert.doesNotMatch(JSON.stringify(failure), /secret/)
+  assert.deepEqual((await b.next()).value, failure)
+  const recovered = (await b.next()).value
+  assert.equal(recovered.quota.fiveHour.usedPercent, 3)
+  assert.deepEqual((await a.next()).value, recovered)
+  assert.deepEqual((await client.getQuotaHistory()).samples, [recovered.quota, initial.quota])
+  await a.return()
+  await b.return()
+  await delay(250)
+  assert.equal(runs.quota.listeners.size, 0)
+  assert.equal(runs.quota.poll, null)
+  assert.equal(count, 3)
+})
+
+test('threadless notifications and run completion refresh SSE, while steering rechecks allowance', async (t) => {
+  let count = 0
+  const { client, connections } = await fixture(t, { readLimits: () => limits(++count) })
+  const stream = client.streamQuota({ signal: AbortSignal.timeout(5000) })
+  assert.equal((await stream.next()).value.quota.fiveHour.usedPercent, 1)
+  const run = await client.startRun({ prompt: 'hello' })
+  const rpc = connections.at(-1)
+  assert.equal(count, 2)
+  rpc.readLimits = () => ({ ordinaryUsageAllowed: false })
+  await assert.rejects(client.steerRun(run.id, 'blocked'), { status: 429 })
+  for (let i = 0; i < 5; i++) rpc.notify('account/rateLimits/updated', { accountId: 'secret' })
+  assert.equal((await stream.next()).value.quota.fiveHour.usedPercent, 3)
+  rpc.complete()
+  assert.equal((await stream.next()).value.quota.fiveHour.usedPercent, 4)
+  assert.equal((await client.getQuota()).fiveHour.usedPercent, 4)
+  assert.equal((await client.getQuotaHistory()).samples.length, 3)
+  await stream.return()
+})
+
+test('OpenAI completion records a sample without subscribers, Ollama does not', async (t) => {
+  const { client, connections } = await fixture(t, { localModels, readLimits: () => limits(10) })
+  await client.startRun({ prompt: 'hello', provider: 'ollama' })
+  connections[0].complete()
+  await delay(600)
+  assert.equal(connections.length, 1)
+  await client.startRun({ prompt: 'hello' })
+  connections[1].complete()
+  await delay(600)
+  assert.equal(connections.length, 3)
+  assert.equal((await client.getQuotaHistory()).samples.length, 1)
+})
+
+test('failed initial stream and forced refresh do not serve stale data', async (t) => {
+  let ok = true
+  const { client } = await fixture(t, { readLimits: () => (ok ? limits(4) : null) })
+  const first = await client.getQuota()
+  ok = false
+  await assert.rejects(client.getQuota({ refresh: true }), { status: 502 })
+  await assert.rejects(client.getQuota(), { status: 502 })
+  await assert.rejects(client.streamQuota().next(), { status: 502 })
+  assert.deepEqual((await client.getQuotaHistory()).samples, [first])
+})
+
+test('in-flight invalidation discards the superseded reading for every waiting client', async (t) => {
+  const started = Promise.withResolvers()
+  const remote = Promise.withResolvers()
+  let count = 0
+  const { client, runs } = await fixture(t, {
+    readLimits() {
+      if (++count === 1) {
+        started.resolve()
+        return remote.promise
+      }
+      return limits(count)
+    },
+  })
+  const pending = client.getQuota()
+  await started.promise
+  runs.quota.invalidate(true)
+  const joined = runs.quota.get(true)
+  remote.resolve(limits(1))
+  const quota = await pending
+  assert.deepEqual(quota, await joined)
+  assert.equal(quota.fiveHour.usedPercent, 2)
+  assert.deepEqual((await client.getQuotaHistory()).samples, [quota])
+})
+
+test('aborting a pending SDK stream read detaches the subscriber', async (t) => {
+  const { client, runs } = await fixture(t)
+  const controller = new AbortController()
+  const stream = client.streamQuota({ signal: controller.signal })
+  await stream.next()
+  const next = stream.next()
+  controller.abort()
+  await assert.rejects(next, { name: 'AbortError' })
+  for (let i = 0; i < 50 && runs.quota.listeners.size; i++) await delay(10)
+  assert.equal(runs.quota.listeners.size, 0)
+  assert.equal(runs.quota.poll, null)
+})
+
+test('JSON and multipart retry keys coalesce per client and compare content', async (t) => {
+  const { client, connections, baseUrl, access } = await fixture(t, {
+    localModels,
+    readLimits: async () => {
+      await delay(60)
+      return limits(10)
+    },
+  })
+  const key = { idempotencyKey: 'logical-start' }
+  const body = { prompt: 'notes', effort: 'Light' }
+  const [a, b] = await Promise.all([
+    client.startRun(body, {}, key),
+    client.startRun({ effort: 'Light', prompt: 'notes' }, {}, key),
+  ])
+  assert.equal(a.id, b.id)
+  assert.equal(connections.length, 1)
+  await assert.rejects(client.startRun({ ...body, prompt: 'changed' }, {}, key), {
+    status: 409,
+    code: 'IDEMPOTENCY_CONFLICT',
+  })
+  await assert.rejects(client.startRun(body, {}, { idempotencyKey: 'bad key' }), {
+    status: 400,
+    code: 'INVALID_REQUEST',
+  })
+  const other = new CodexClient({ baseUrl, token: access.create('other', ['runs:create']).token })
+  assert.notEqual((await other.startRun(body, {}, key)).id, a.id)
+  assert.notEqual((await client.startRun(body)).id, a.id)
+  const upload = (text) =>
+    client.startRunWithFiles(
+      { provider: 'ollama', prompt: 'read' },
+      [new File([text], 'a.md')],
+      {},
+      { idempotencyKey: 'upload' },
+    )
+  const [x, y] = await Promise.all([upload('first'), upload('first')])
+  assert.equal(x.id, y.id)
+  assert.equal(connections.filter((c) => c.provider === 'ollama').length, 1)
+  await assert.rejects(upload('second'), { status: 409, code: 'IDEMPOTENCY_CONFLICT' })
+  connections[0].complete()
+  assert.equal((await client.startRun(body, {}, key)).status, 'completed')
+  assert.deepEqual(await client.deleteRun(a.id, { deleteLog: true }), { deleted: true })
+  await assert.rejects(client.startRun(body, {}, key), { status: 410, code: 'RUN_EXPIRED' })
+})
+
+test('quota credentials cannot inspect runs or answer requests, revocation closes streams', async (t) => {
+  const { client, access, baseUrl, connections } = await fixture(t, { manualRequests: true })
+  const r = await client.startRun(manual)
+  const replies = request(connections[0], commandMethod, { command: 'echo test' })
+  const pending = (await client.listRequests(r.id))[0]
+  const app = access.create('dashboard')
+  const dashboard = new CodexClient({ baseUrl, token: app.token })
+  const stream = dashboard.streamQuota({ signal: AbortSignal.timeout(4000) })
+  assert.equal((await stream.next()).value.type, 'quota.snapshot')
+  for (const denied of [
+    () => dashboard.getRun(r.id),
+    () => dashboard.listRuns(),
+    () => dashboard.startRun({ prompt: 'no' }),
+    () => dashboard.listRequests(r.id),
+    () => dashboard.respondToRequest(r.id, pending.id, { decision: 'approve' }),
+    () => dashboard.deleteQuotaHistory(),
+  ]) {
+    await assert.rejects(denied(), { status: 403, code: 'INSUFFICIENT_SCOPE' })
+  }
+  assert.deepEqual(replies, [])
+  assert.ok(access.revoke(app.id))
+  assert.equal((await stream.next()).done, true)
+  await assert.rejects(dashboard.getQuota(), { status: 401 })
+})
+
+test('scoped tokens never cross run, stream, upload or thread boundaries', async (t) => {
+  const { access, baseUrl, connections } = await fixture(t, { manualRequests: true })
+  const a = access.create(
+    'writer',
+    scopes.filter((s) => s !== 'requests:respond'),
+  )
+  const b = access.create('other', scopes)
+  const one = new CodexClient({ baseUrl, token: a.token }),
+    two = new CodexClient({ baseUrl, token: b.token })
+  const file = await one.uploadFile('a.txt', new Blob(['hello']))
+  const useFile = { prompt: 'notes', attachments: [{ uploadId: file.id }] }
+  const r = await one.startRun({ ...useFile, persist: true, interaction: 'manual' })
+  const replies = request(connections[0], commandMethod, { command: 'echo test' })
+  const pending = (await one.listRequests(r.id))[0]
+  await assert.rejects(one.respondToRequest(r.id, pending.id, { decision: 'approve' }), { status: 403 })
+  assert.deepEqual(await two.listRuns(), [])
+  for (const denied of [
+    () => two.deleteUpload(file.id),
+    () => two.startRun(useFile),
+    () => two.getRun(r.id),
+    () => two.deleteRun(r.id),
+    () => two.cancelRun(r.id),
+    () => two.listEvents(r.id),
+    () => two.steerRun(r.id, 'change'),
+    () => two.streamEvents(r.id).next(),
+    () => two.listRequests(r.id),
+    () => two.respondToRequest(r.id, pending.id, { decision: 'approve' }),
+  ]) {
+    await assert.rejects(denied(), { status: 404 })
+  }
+  assert.deepEqual(replies, [])
+  const events = one.streamEvents(r.id, { maxRetries: 0 })
+  assert.equal((await events.next()).value.seq, 1)
+  access.revoke(a.id)
+  await assert.rejects(
+    async () => {
+      for await (const e of events) assert.notEqual(e.type, 'run.completed')
+    },
+    { status: 401 },
+  )
+  connections[0].complete()
+  await assert.rejects(two.startRun({ prompt: 'again', previousRunId: r.id }), { status: 404 })
+})
+
+test('quota snapshots and saved history are partitioned by observed CLI login', async (t) => {
+  const config = { accountIdentity: 'account-A', readLimits: () => limits(11) }
+  const { client, runs, connections } = await fixture(t, config)
+  const qa = await client.getQuota()
+  const stream = client.streamQuota({ signal: AbortSignal.timeout(5000) })
+  await stream.next()
+  config.accountIdentity = 'account-B'
+  config.readLimits = () => limits(39)
+  await client.listModels()
+  assert.equal((await stream.next()).done, true)
+  assert.equal(runs.quota.latest, null)
+  assert.deepEqual((await client.getQuotaHistory()).samples, [])
+  const qb = await client.getQuota()
+  assert.deepEqual((await client.getQuotaHistory()).samples, [qb])
+  assert.equal(qb.fiveHour.usedPercent, 39)
+  config.accountIdentity = 'account-A'
+  await client.listModels()
+  assert.deepEqual((await client.getQuotaHistory()).samples, [qa])
+  assert.deepEqual(await client.deleteQuotaHistory(), { deleted: true })
+  assert.deepEqual((await client.getQuotaHistory()).samples, [])
+  assert.equal(connections.filter((c) => c.calls.some((x) => x.method === 'turn/start')).length, 0)
+})
+
+test('bounded capacity at the HTTP boundary and retry hints', async (t) => {
+  const { client } = await fixture(t, { localModels })
+  for (let i = 0; i < 6; i++) await client.startRun({ prompt: 'wait', provider: 'ollama' })
+  await assert.rejects(client.startRun({ prompt: 'overflow' }), {
+    status: 429,
+    code: 'RUN_CAPACITY_EXCEEDED',
+    retryAfterSeconds: 2,
+  })
+  assert.equal((await client.getQuota()).provider, 'openai')
+  assert.equal((await client.listModels()).length, 2)
+  const schema = { type: 'object', properties: { x: { type: 'string', pattern: 'unsupported' } } }
+  await assert.rejects(client.startRun({ prompt: 'invalid', outputSchema: schema }), {
+    status: 400,
+    code: 'OUTPUT_SCHEMA_UNSUPPORTED',
+  })
+})
+
+test('backend account changes and missing identity cannot expose a previous quota history', async (t) => {
+  const config = { readLimits: () => ({ ...limits(20), accountId: 'first' }) }
+  const { client, runs } = await fixture(t, config)
+  const first = await client.getQuota()
+  config.readLimits = () => ({ ...limits(30), accountId: 'second' })
+  runs.quota.verifiedUntil = 0
+  assert.deepEqual((await client.getQuotaHistory()).samples, [])
+  const second = await client.getQuota()
+  assert.notDeepEqual(first, second)
+  assert.deepEqual((await client.getQuotaHistory()).samples, [second])
+  config.accountIdentity = null
+  await client.listModels()
+  assert.equal(runs.quota.latest, null)
+  await assert.rejects(client.getQuotaHistory(), { status: 403 })
+  config.account = 'apiKey'
+  await assert.rejects(client.getQuota(), { status: 403 })
+  assert.equal(runs.quota.history.accountKey, null)
+})
+
+test('an app granted review can approve only its own pending command once', async (t) => {
+  const { access, baseUrl, connections, client } = await fixture(t, { manualRequests: true })
+  const { token } = access.create('reviewer', ['runs:create', 'requests:read', 'requests:respond'])
+  const reviewer = new CodexClient({ baseUrl, token })
+  const { id } = await reviewer.startRun(manual)
+  const responses = request(connections[0], commandMethod, { command: 'echo example' })
+  const [pending] = await reviewer.listRequests(id)
+  await assert.rejects(client.listRequests(id), { status: 404 })
+  await assert.rejects(reviewer.getRun(id), { status: 403 })
+  await reviewer.respondToRequest(id, pending.id, { decision: 'approve' })
+  await assert.rejects(reviewer.respondToRequest(id, pending.id, { decision: 'approve' }), {
+    status: 409,
+  })
+  assert.deepEqual(responses, [{ decision: 'accept' }])
+})
+
+test('ambiguous starts stay blocked per client until key expiry, unkeyed starts are independent', async () => {
+  const { Starts } = await import('../src/idempotency.js')
+  let calls = 0
+  const starts = new Starts({
+    async create() {
+      if (++calls === 1) throw Object.assign(Error('worker exited'), { statusCode: 503 })
+      return { id: String(calls) }
+    },
+  })
+  const input = { prompt: 'demo' }
+  await assert.rejects(starts.create(input, 'one', 'key'), { statusCode: 503 })
+  await assert.rejects(starts.create(input, 'one', 'key'), { code: 'START_UNCERTAIN' })
+  assert.equal((await starts.create(input, 'two', 'key')).id, '2')
+  const initial = starts.entries.values().next().value
+  assert.ok(initial.expires > Date.now() + 23 * 3600_000)
+  initial.expires = Date.now() - 1
+  assert.equal((await starts.create(input, 'one', 'key')).id, '3')
+  assert.notEqual((await starts.create(input, 'one')).id, (await starts.create(input, 'one')).id)
+})
+
+test('Python SDK exercises every operation over the shared HTTP fixture', async (t) => {
+  const { execFile } = await import('node:child_process')
+  const { promisify } = await import('node:util')
+  const { baseUrl, connections } = await fixture(t, {
+    localModels,
+    manualRequests: true,
+    syntheticApproval: true,
+    readLimits: () => limits(17),
+  })
+  await promisify(execFile)(process.env.PYTHON ?? 'python3', ['python/tests/api_consumer.py', baseUrl], {
+    env: {
+      ...process.env,
+      PYTHONDONTWRITEBYTECODE: '1',
+      PYTHONPATH: process.env.HEADLESS_TEST_PYTHONPATH ?? 'python',
+    },
+    timeout: 20000,
+  })
+  assert.deepEqual(connections.find((c) => c.approval).approval, [{ decision: 'decline' }])
+})
+
+test('dashboard serves local assets and can read only aggregates across app clients', async (t) => {
+  const { baseUrl, access, client, connections } = await fixture(t, {
+    localModels,
+    manualRequests: true,
+  })
+  for (const route of ['/dashboard', '/dashboard/', '/dashboard/monitor.css', '/dashboard/monitor.js']) {
+    const response = await fetch(baseUrl + route)
+    assert.equal(response.status, 200)
+    assert.match(response.headers.get('content-security-policy'), /connect-src 'self'/)
+    assert.doesNotMatch(await response.text(), /local-test-token|localStorage|sessionStorage|innerHTML/)
+  }
+  const dashboard = new CodexClient({
+    baseUrl,
+    token: access.create('activity', ['monitor:read']).token,
+  })
+  const quota = new CodexClient({ baseUrl, token: access.create('quota').token })
+  await assert.rejects(quota.getMonitor(), { status: 403 })
+  await assert.rejects(dashboard.getQuota(), { status: 403 })
+  await assert.rejects(dashboard.listRuns(), { status: 403 })
+  await assert.rejects(dashboard.startRun({ prompt: 'forbidden' }), { status: 403 })
+  assert.equal((await dashboard.getMonitor()).occupied, 0)
+  assert.equal(connections.length, 0)
+  const run = await client.startRun(manual)
+  request(connections[0], commandMethod, { command: 'sensitive-command' })
+  const report = await dashboard.getMonitor()
+  assert.equal(report.occupied, 1)
+  assert.equal(report.providers[0].pendingRequests, 1)
+  assert.ok(!JSON.stringify(report).includes(run.id))
+  assert.doesNotMatch(JSON.stringify(report), /sensitive-command|threadId|turnId|output|model|clientId/)
+  connections[0].event('thread/tokenUsage/updated', {
+    tokenUsage: { total: { inputTokens: 8, outputTokens: 2, totalTokens: 10 } },
+  })
+  connections[0].complete()
+  const local = await client.startRun({ provider: 'ollama', prompt: 'local' })
+  await client.cancelRun(local.id)
+  const summary = await dashboard.getMonitor()
+  assert.equal(summary.occupied, 0)
+  assert.equal(summary.providers[0].completed, 1)
+  assert.equal(summary.providers[0].totalTokens, 10)
+  assert.equal(summary.providers[0].measuredTurns, 1)
+  assert.equal(summary.providers[1].measuredTurns, 0)
+  assert.equal(summary.providers[1].cancelled, 1)
+  await client.deleteRun(run.id)
+  assert.equal((await dashboard.getMonitor()).providers[0].completed, 0)
+})

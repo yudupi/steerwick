@@ -1,0 +1,333 @@
+import { monitor } from './monitor.js'
+import { Starts } from './idempotency.js'
+import { defaultCode } from './problem.js'
+import { capabilities } from './capabilities.js'
+import multipart from '@fastify/multipart'
+import { maxBytes } from './inputs.js'
+import Fastify from 'fastify'
+import { timingSafeEqual } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import swagger from 'swagger-ui-dist'
+import spec from '../openapi.json' with { type: 'json' }
+import { Problem } from './codex.js'
+
+const docs = `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<title>Codex Headless · Local API</title><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/docs/swagger-ui.css"></head>
+<body style="margin:0"><div id="swagger-ui"></div>
+<script src="/docs/swagger-ui-bundle.js"></script><script src="/docs/init.js"></script></body></html>`
+
+// Normalize before Fastify validates the same Start schema used for JSON.
+async function multipartRun(req) {
+  const fields = new Map()
+  const files = []
+  let total = 0
+  const limits = { files: 10, fields: 2, parts: 13, fileSize: maxBytes + 1, fieldSize: 1024 * 1024 }
+  for await (const part of req.parts({ limits })) {
+    const key = part.fieldname
+    if (part.type === 'file') {
+      if (key !== 'files' || !part.filename) throw new Problem(400, 'Use files with a filename.')
+      const bytes = await part.toBuffer()
+      total += bytes.length
+      if (total > maxBytes) throw new Problem(413, 'Combined files exceed 8 MiB.')
+      if (!bytes.length) throw new Problem(400, 'Empty file.')
+      files.push({ name: part.filename, base64: bytes.toString('base64') })
+    } else {
+      if (part.valueTruncated) throw new Problem(413, 'Form field exceeds 1 MiB.')
+      if (!['prompt', 'options'].includes(key) || fields.has(key))
+        throw new Problem(400, 'Send prompt once and run settings in one options field.')
+      fields.set(key, part.value)
+    }
+  }
+  if (!files.length) throw new Problem(400, 'Attach at least one file in files.')
+  let options = fields.get('options')
+  if (!fields.has('options') || options === '') options = {}
+  if (typeof options === 'string') {
+    try {
+      options = JSON.parse(options)
+    } catch {
+      throw new Problem(400, 'Expected a JSON object in options.')
+    }
+  }
+  if (
+    !options ||
+    typeof options !== 'object' ||
+    Array.isArray(options) ||
+    Object.hasOwn(options, 'prompt')
+  )
+    throw new Problem(400, 'Use a JSON object for options and a separate prompt field.')
+  if (Object.hasOwn(options, 'attachments') && !Array.isArray(options.attachments))
+    throw new Problem(400, 'Expected an attachments array.')
+  return {
+    ...options,
+    prompt: fields.get('prompt'),
+    attachments: [...(options.attachments ?? []), ...files],
+  }
+}
+
+function openStream(reply, cleanup) {
+  const res = reply.raw
+  const active = reply.request.clientActive
+  if (active && !active()) throw new Problem(401, 'Client token revoked.')
+  reply.hijack()
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-store',
+    'X-Accel-Buffering': 'no',
+  })
+  res.write(': connected\n\n')
+  const write = (text) => {
+    if (res.destroyed || res.writableEnded) return
+    if (active && !active()) return res.end()
+    if (res.writableLength > 1024 * 1024) return res.destroy()
+    res.write(text)
+  }
+  const revoke =
+    active &&
+    setInterval(() => {
+      if (!active()) res.end()
+    }, 1000)
+  const timer = setInterval(() => write(': keepalive\n\n'), 15000)
+  res.once('close', () => {
+    clearInterval(timer)
+    clearInterval(revoke)
+    cleanup()
+  })
+  return write
+}
+
+async function quotaStream(monitor, reply) {
+  // Keep initial authentication and upstream failures as ordinary HTTP errors.
+  const quota = await monitor.get()
+  if (reply.raw.destroyed || monitor.closed) return reply
+  const write = openStream(reply, () => unsubscribe())
+  const send = (event) => {
+    if (!event) return reply.raw.end()
+    write('event: ' + event.type + '\ndata: ' + JSON.stringify(event) + '\n\n')
+  }
+  const unsubscribe = monitor.subscribe(send)
+  send({ type: 'quota.snapshot', quota })
+  return reply
+}
+
+function stream(run, request, reply) {
+  const cursor = Number(request.headers['last-event-id'] ?? request.query.after ?? 0)
+  if (!Number.isSafeInteger(cursor) || cursor < 0) throw new Problem(400, 'Invalid event cursor.')
+  const backlog = run.after(cursor)
+  const res = reply.raw
+  const write = openStream(reply, () => run.listeners.delete(send))
+  const send = (event) => {
+    write('id: ' + event.seq + '\ndata: ' + JSON.stringify(event) + '\n\n')
+    if (event.type.startsWith('run.') && run.info.finishedAt) res.end()
+  }
+  for (const event of backlog) write('id: ' + event.seq + '\ndata: ' + JSON.stringify(event) + '\n\n')
+  if (run.info.finishedAt) res.end()
+  else run.listeners.add(send)
+  return reply
+}
+
+export function build({ runs, token, instance, access }) {
+  const app = Fastify({
+    // Close idle replacement sockets left by clients cancelling a long-lived stream.
+    forceCloseConnections: true,
+    bodyLimit: 12 * 1024 * 1024,
+    ajv: { customOptions: { removeAdditional: false, coerceTypes: false } },
+  })
+  app.addHook('preClose', async () => runs.quota.close())
+  app.register(multipart, { limits: { files: 1, fields: 0, parts: 2, fileSize: maxBytes } })
+  const starts = new Starts(runs)
+  const expected = Buffer.from('Bearer ' + token)
+  app.addHook('onRequest', async (req, reply) => {
+    reply
+      .header('Cache-Control', 'no-store')
+      .header('X-Content-Type-Options', 'nosniff')
+      .header(
+        'Content-Security-Policy',
+        "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+      )
+    const host = req.headers.host
+    const port = req.socket.localPort
+    if (
+      !['127.0.0.1:' + port, 'localhost:' + port].includes(host) ||
+      (req.headers.origin && req.headers.origin !== 'http://' + host)
+    )
+      throw new Problem(403, 'Only local, same-origin access is allowed.')
+    const { protected: required, scope } = req.routeOptions.config
+    if (required) {
+      const header = req.headers.authorization ?? ''
+      const supplied = Buffer.from(header)
+      if (expected.length === supplied.length && timingSafeEqual(expected, supplied)) {
+        req.clientId = 'owner'
+        return
+      }
+      const client = header.startsWith('Bearer ') && access?.authenticate(header.slice(7))
+      if (!client) {
+        reply.header('WWW-Authenticate', 'Bearer')
+        throw new Problem(401, 'Supply a valid local bearer token.')
+      }
+      if (scope === 'owner' || !client.scopes.includes(scope))
+        throw new Problem(403, 'This credential lacks the required scope.', 'INSUFFICIENT_SCOPE')
+      req.clientId = client.id
+      req.clientActive = () => {
+        try {
+          return access.isActive(client.id)
+        } catch {
+          return false
+        }
+      }
+    }
+  })
+  app.setErrorHandler((err, req, reply) => {
+    const status = err.statusCode ?? 500
+    const error = err instanceof Problem || status < 500 ? err.message : 'Local server error.'
+    if (status >= 500) console.error(new Date().toISOString(), req.routeOptions.url, status, err.name)
+    const code = err instanceof Problem ? err.code : defaultCode(status)
+    const retryAfterSeconds = err instanceof Problem ? err.retryAfterSeconds : undefined
+    if (retryAfterSeconds) reply.header('Retry-After', String(retryAfterSeconds))
+    reply.code(status).send({ error, code, retryAfterSeconds })
+  })
+  for (const [name, type] of [
+    ['index.html', 'text/html'],
+    ['monitor.css', 'text/css'],
+    ['monitor.js', 'text/javascript'],
+  ]) {
+    const asset = readFileSync(new URL('../dashboard/' + name, import.meta.url))
+    const serve = (_, reply) =>
+      reply
+        .header(
+          'Content-Security-Policy',
+          "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+        )
+        .header('Referrer-Policy', 'no-referrer')
+        .type(type + '; charset=utf-8')
+        .send(asset)
+    if (name === 'index.html') {
+      app.get('/dashboard', serve)
+      app.get('/dashboard/', serve)
+    } else app.get('/dashboard/' + name, serve)
+  }
+  app.get('/', (_, reply) => reply.redirect('/docs'))
+  for (const route of ['/docs', '/docs/'])
+    app.get(route, (_, reply) => reply.type('text/html').send(docs))
+  app.get('/docs/init.js', (_, reply) =>
+    reply
+      .type('application/javascript')
+      .send(
+        'SwaggerUIBundle({url:"/openapi.json",dom_id:"#swagger-ui",deepLinking:true,validatorUrl:null,tryItOutEnabled:true,defaultModelsExpandDepth:0});',
+      ),
+  )
+  for (const file of ['swagger-ui.css', 'swagger-ui-bundle.js']) {
+    const data = readFileSync(join(swagger.getAbsoluteFSPath(), file))
+    app.get('/docs/' + file, (_, reply) =>
+      reply.type(file.endsWith('.js') ? 'application/javascript' : 'text/css').send(data),
+    )
+  }
+  app.get('/openapi.json', () => spec)
+  const handlers = {
+    health: (_, reply) => {
+      if (instance) reply.header('X-Server-Instance', instance)
+      return { status: 'ok' }
+    },
+    getMonitor: () => monitor(runs),
+    getCapabilities: () => capabilities(runs),
+    deleteQuotaHistory: () => runs.quota.history.clear(),
+    deleteRun: (req) => runs.delete(req.params.id, req.clientId, req.query.deleteLog),
+    getSession: () => runs.session(),
+    getQuota: (req) => runs.quota.get(req.query.refresh),
+    getQuotaHistory: (req) => runs.quota.page(req.query),
+    streamQuota: (_, reply) => quotaStream(runs.quota, reply),
+    listProviders: () => ({
+      providers: [
+        { id: 'openai', name: 'OpenAI (ChatGPT subscription)', isDefault: true },
+        { id: 'ollama', name: 'Ollama (local)', isDefault: false },
+      ],
+    }),
+    listModels: (req) => runs.models(req.query.includeHidden, req.query.provider),
+    listSkills: () => runs.skills(),
+    listIntegrations: () => runs.integrations(),
+    uploadFile: async (req) => {
+      if (!req.isMultipart()) throw new Problem(415, 'Use multipart/form-data.')
+      let file
+      for await (const part of req.parts()) {
+        if (part.type !== 'file' || part.fieldname !== 'file' || file)
+          throw new Problem(400, 'Send one file in the file field.')
+        file = { name: part.filename, bytes: await part.toBuffer() }
+      }
+      if (!file) throw new Problem(400, 'Missing file.')
+      return runs.uploads.forClient(req.clientId).put(file.name, file.bytes)
+    },
+    deleteUpload: (req) => runs.uploads.forClient(req.clientId).delete(req.params.id),
+    listRuns: (req) => runs.list(req.clientId),
+    startRun: async (req, reply) => {
+      const info = await starts.create(req.body, req.clientId, req.headers['idempotency-key'])
+      const seconds = req.query.waitSeconds
+      if (seconds) await runs.get(info.id, req.clientId).wait(seconds)
+      reply.code(seconds && info.finishedAt ? 200 : 202)
+      return info
+    },
+    listRequests: (req) => runs.get(req.params.id, req.clientId).requests.list(),
+    respondToRequest: (req) =>
+      runs.get(req.params.id, req.clientId).requests.respond(req.params.requestId, req.body),
+    getRun: (req) => runs.get(req.params.id, req.clientId).info,
+    steerRun: (req) => runs.get(req.params.id, req.clientId).steer(req.body),
+    cancelRun: (req) => runs.get(req.params.id, req.clientId).cancel(),
+    listEvents: (req) => {
+      const { after = 0, limit = 100 } = req.query
+      const events = runs
+        .get(req.params.id, req.clientId)
+        .after(after)
+        .slice(0, limit + 1)
+      const hasMore = events.length > limit
+      if (hasMore) events.pop()
+      return { events, nextAfter: events.at(-1)?.seq ?? after, hasMore }
+    },
+    streamEvents: (req, res) => stream(runs.get(req.params.id, req.clientId), req, res),
+  }
+  // Reuse the contract's paths, security, body schemas, parameters and status codes.
+  for (const [path, methods] of Object.entries(spec.paths)) {
+    for (const [verb, op] of Object.entries(methods)) {
+      const schema = {}
+      if (op.requestBody?.content['application/json']) {
+        const name = op.requestBody.content['application/json'].schema.$ref.split('/').pop()
+        schema.body = spec.components.schemas[name]
+      }
+      for (const param of op.parameters) {
+        const key = param.in === 'path' ? 'params' : param.in === 'header' ? 'headers' : 'querystring'
+        const group = (schema[key] ??= {
+          type: 'object',
+          properties: {},
+          required: [],
+          additionalProperties: key === 'headers',
+        })
+        group.properties[key === 'headers' ? param.name.toLowerCase() : param.name] = param.schema
+        if (param.required) group.required.push(param.name)
+      }
+      const handle = handlers[op.operationId]
+      if (!handle) throw Error('Missing handler for ' + op.operationId)
+      app.route({
+        method: verb.toUpperCase(),
+        url: path.replace('{id}', ':id').replace('{requestId}', ':requestId'),
+        schema,
+        config: { protected: op.security?.length !== 0, scope: op['x-required-scope'] },
+        preValidation: async (req) => {
+          if (op.operationId === 'startRun' && req.isMultipart()) req.body = await multipartRun(req)
+          for (const key of Object.keys(req.query)) {
+            if (
+              ['includeHidden', 'refresh', 'deleteLog'].includes(key) &&
+              ['true', 'false'].includes(req.query[key])
+            )
+              req.query[key] = req.query[key] === 'true'
+            if (typeof req.query[key] === 'string' && /^\d+$/.test(req.query[key]))
+              req.query[key] = Number(req.query[key])
+          }
+        },
+        handler: (req, reply) => {
+          reply.code(Number(Object.keys(op.responses).find((code) => code.startsWith('2'))))
+          return handle(req, reply)
+        },
+      })
+    }
+  }
+  return app
+}

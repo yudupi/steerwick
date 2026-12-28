@@ -1,0 +1,46 @@
+{
+  "name": "codex-headless",
+  "version": "1.8.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "workspaces": [
+    "sdk"
+  ],
+  "scripts": {
+    "start": "node src/server.js",
+    "token": "node scripts/token.js",
+    "spec": "node scripts/spec.js",
+    "generate": "npm run spec && node scripts/generate-python.js && openapi-typescript openapi.json -o sdk/src/schema.ts && npm run build -w sdk",
+    "test:python": "python3 -m unittest discover -s python/tests",
+    "test": "node --test test/*.test.js",
+    "smoke": "node scripts/smoke.js",
+    "up": "node scripts/service.js start",
+    "down": "node scripts/service.js stop",
+    "check:tools": "node scripts/check-tools.js",
+    "check:models": "node scripts/check-models.js",
+    "doctor": "node scripts/doctor.js",
+    "notes": "node examples/notes/index.js",
+    "check:isolation": "node scripts/check-isolation.js",
+    "verify:release": "node scripts/verify-release.js",
+    "release:source": "node scripts/source-archive.js"
+  },
+  "dependencies": {
+    "@fastify/multipart": "9.4.0",
+    "fastify": "^5.12.10",
+    "fflate": "0.8.4",
+    "pdfjs-dist": "6.5.438",
+    "saxes": "6.0.0",
+    "swagger-ui-dist": "^5.36.0",
+    "ajv": "8.21.0"
+  },
+  "devDependencies": {
+    "@apidevtools/swagger-parser": "^13.1.0",
+    "openapi-typescript": "^7.13.0",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3"
+  },
+  "license": "MIT"
+}

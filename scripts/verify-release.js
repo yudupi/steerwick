@@ -1,0 +1,67 @@
+import { execFileSync } from 'node:child_process'
+import { strict as assert } from 'node:assert'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { check } from './source-archive.js'
+import sdk from '../sdk/package.json' with { type: 'json' }
+
+const temp = mkdtempSync(join(tmpdir(), 'codex-headless-consumer-'))
+try {
+  const [pack] = JSON.parse(
+    execFileSync('npm', ['pack', '-w', 'sdk', '--ignore-scripts', '--json', '--pack-destination', temp]),
+  )
+  const expected = [
+    'LICENSE',
+    'README.md',
+    'THIRD_PARTY_NOTICES.md',
+    'package.json',
+    'dist/index.js',
+    'dist/index.d.ts',
+    'dist/schema.js',
+    'dist/schema.d.ts',
+  ]
+  assert.deepEqual(pack.files.map((file) => file.path).sort(), expected.sort())
+  writeFileSync(join(temp, 'package.json'), '{"private":true,"type":"module"}')
+  execFileSync(
+    'npm',
+    ['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', join(temp, pack.filename)],
+    { cwd: temp, stdio: 'inherit' },
+  )
+  for (const file of expected) {
+    const bytes = readFileSync(join(temp, 'node_modules', sdk.name, file))
+    check(file, bytes)
+    assert.ok(bytes.equals(readFileSync(join('sdk', file))), 'SDK content mismatch: ' + file)
+  }
+  writeFileSync(
+    join(temp, 'consumer.ts'),
+    `
+    import { CodexClient, type Run, type Start } from 'codex-headless-client'
+    const client = new CodexClient({token: 'fixture'})
+    export async function example(input: Start): Promise<Run> {
+      const caps = await client.getCapabilities()
+      const occupied: number = (await client.getMonitor()).occupied
+      const run = await client.startRun({...input, executionTimeoutSeconds: caps.maxRunSeconds}, {}, {idempotencyKey:'example'})
+      for await (const event of client.streamEvents(run.id, {maxRetries:1})) console.log(event.seq)
+      return client.getRun(run.id)
+    }
+  `,
+  )
+  execFileSync(
+    process.execPath,
+    [
+      resolve('node_modules/typescript/bin/tsc'),
+      '--strict',
+      '--target',
+      'ES2022',
+      '--module',
+      'NodeNext',
+      'consumer.ts',
+    ],
+    { cwd: temp, stdio: 'inherit' },
+  )
+  execFileSync(process.execPath, ['consumer.js'], { cwd: temp, stdio: 'inherit' })
+  console.log('Verified packaged SDK files, types and runtime import for ' + pack.filename)
+} finally {
+  rmSync(temp, { recursive: true, force: true })
+}

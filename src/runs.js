@@ -1,0 +1,670 @@
+import { recentLimit, runSlots } from './monitor.js'
+import { RunHistory } from './run-history.js'
+import { outputValidator } from './output-schema.js'
+import { QuotaMonitor } from './quota.js'
+import { Requests, decline } from './requests.js'
+import { randomUUID } from 'node:crypto'
+import { appendFileSync, mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import {
+  Codex,
+  Problem,
+  allowance,
+  subscriptionQuota,
+  catalog,
+  requireAllowance,
+  select,
+  verifyLogin,
+} from './codex.js'
+
+import { ollamaModels, localProvider, forRun } from './ollama.js'
+import { Uploads, skills, integrations, prepare } from './inputs.js'
+
+const now = () => new Date().toISOString()
+
+const terminal = { completed: 'completed', failed: 'failed', interrupted: 'cancelled' }
+
+const usageKeys = [
+  'inputTokens',
+  'outputTokens',
+  'totalTokens',
+  'cachedInputTokens',
+  'cacheWriteInputTokens',
+  'reasoningOutputTokens',
+]
+
+// 'last' is one model request and a turn may perform many of those. Use the
+// preceding turn's cumulative counters instead. Missing or reset baselines
+// cannot yield a reliable delta.
+function usage(total, baseline) {
+  const counters = {}
+  const delta = {}
+  let known = baseline !== null
+  for (const key of usageKeys) {
+    const value = total[key]
+    if (!Number.isSafeInteger(value) || value < 0) continue
+    counters[key] = value
+    const prior = baseline === undefined ? 0 : baseline?.[key]
+    if (prior !== undefined && prior <= value) delta[key] = value - prior
+    else if (prior !== undefined) known = false
+  }
+  if (!usageKeys.slice(0, 3).every((key) => key in counters)) return
+  return {
+    usage: counters,
+    turnUsage: known && usageKeys.slice(0, 3).every((key) => key in delta) ? delta : null,
+  }
+}
+
+class Run {
+  events = []
+  listeners = new Set()
+  early = []
+  changes = new Map()
+  constructor(rpc, folder, choice, threadId, context, persist) {
+    this.context = context
+    this.rpc = rpc
+    this.info = {
+      id: randomUUID(),
+      threadId,
+      persist,
+      executionTimeoutSeconds: context.executionTimeoutSeconds,
+      turnUsage: null,
+      pendingRequests: 0,
+      interaction: context.manual ? 'manual' : 'none',
+      ...choice,
+      startedAt: now(),
+      status: 'running',
+      lastEventId: 0,
+    }
+    this.log = join(folder, this.info.id + '.jsonl')
+    this.record('run.starting', choice)
+    this.requests = new Requests(this, context.manual, context.seconds)
+    rpc.onRequest = (msg, reply) => {
+      if (!msg.params || msg.params.threadId !== threadId) return decline(msg.method, reply)
+      const handle = () => this.requests.receive(msg, reply, this.changes.get(msg.params.itemId))
+      if (!this.info.turnId) this.early.push(handle)
+      else handle()
+    }
+    rpc.notify = (method, params) => {
+      if (method === 'account/rateLimits/updated' || method === 'account/updated') {
+        if (method === 'account/updated') context.quota?.forgetAccount()
+        context.quota?.invalidate()
+        return
+      }
+      if (params.threadId !== threadId) return
+      // Codex may send turn/started or even turn/completed before the RPC result.
+      if (!this.info.turnId) this.early.push(() => this.receive(method, params))
+      else this.receive(method, params)
+    }
+    rpc.onClose = (reason) => this.finish('failed', reason, 'WORKER_EXITED')
+  }
+  record(type, details = {}) {
+    const info = this.info
+    const event = { seq: ++info.lastEventId, at: now(), runId: info.id, type, ...details }
+    const { text, ...safe } = event
+    try {
+      appendFileSync(this.log, JSON.stringify(safe) + '\n', { mode: 0o600 })
+    } catch {
+      if (type === 'run.starting') throw new Problem(500, 'Cannot create activity log.')
+      console.error('Activity log unavailable for run ' + info.id)
+    }
+    this.events.push(event)
+    if (this.events.length > 4000) this.events.splice(0, 500)
+    for (const send of this.listeners) send(event)
+  }
+  async start(input, body) {
+    if (this.info.persist) {
+      const { history, clientId, accountKey } = this.context
+      history.begin(this.info, clientId, accountKey, body.previousRunId)
+      this.saved = true
+    }
+    const { threadId, model, effort } = this.info
+    const { turn } = await this.rpc.call('turn/start', {
+      threadId,
+      model,
+      effort,
+      input,
+      serviceTierForTurn: this.info.serviceTier,
+      outputSchema: body.outputSchema,
+      summary: body.reasoningSummary,
+      ...(body.mode
+        ? {
+            collaborationMode: {
+              mode: body.mode,
+              settings: { model, reasoning_effort: effort, developer_instructions: null },
+            },
+          }
+        : {}),
+    })
+    if (this.info.finishedAt) throw new Problem(503, 'Run closed during startup.')
+    this.info.turnId = turn.id
+    this.deadline = setTimeout(() => this.expire(), this.info.executionTimeoutSeconds * 1000)
+    this.deadline.unref()
+    this.record('run.started', {
+      attachments: body.attachments?.length ?? 0,
+      skills: body.skills?.length ?? 0,
+    })
+    if (this.saved) this.context.history.save(this.info)
+    for (const processEvent of this.early) processEvent()
+    this.early = []
+    if (terminal[turn.status]) this.receive('turn/completed', { turn })
+  }
+  receive(method, p) {
+    if (method === 'serverRequest/resolved') return this.requests.resolved(p.requestId)
+    if (this.info.finishedAt || (p.turnId ?? p.turn?.id) !== this.info.turnId) return
+    const item = p.item
+    switch (method) {
+      case 'turn/started':
+      case 'turn/plan/updated':
+        this.record(method)
+        break
+      case 'model/rerouted':
+        this.info.actualModel = p.toModel
+        this.record(method, { model: p.toModel })
+        break
+      case 'thread/tokenUsage/updated':
+        if (p.tokenUsage?.total)
+          Object.assign(this.info, usage(p.tokenUsage.total, this.context.baseline))
+        this.record(method)
+        break
+      case 'item/started':
+      case 'item/completed': {
+        if (this.context.manual && item.type === 'fileChange') {
+          if (method === 'item/started') this.changes.set(item.id, item.changes)
+          else this.changes.delete(item.id)
+        }
+        const data = { itemType: item.type, itemId: item.id }
+        if (typeof item.status === 'string') data.status = item.status
+        if (Number.isInteger(item.exitCode)) data.exitCode = item.exitCode
+        if (item.type === 'plan' && method === 'item/completed') this.info.plan = item.text
+        if (item.type === 'agentMessage' && method === 'item/completed') {
+          if (this.context.manual && item.questions?.length) this.requests.asyncQuestions(item)
+          data.characters = item.text.length
+          if (item.phase !== 'commentary' && item.delivery !== 'async' && !item.questions?.length)
+            this.info.output = item.text
+        }
+        this.record(method, data)
+        break
+      }
+      case 'item/plan/delta':
+        this.record('plan.delta', { itemId: p.itemId, text: p.delta, characters: p.delta.length })
+        break
+      case 'item/agentMessage/delta':
+        this.record('message.delta', { itemId: p.itemId, text: p.delta, characters: p.delta.length })
+        break
+      case 'item/commandExecution/outputDelta':
+      case 'item/fileChange/outputDelta':
+        this.record(method, { itemId: p.itemId, characters: p.delta.length })
+        break
+      case 'error':
+        this.record(p.willRetry ? 'turn.retrying' : 'turn.error')
+        break
+      case 'turn/completed': {
+        const answer = p.turn.items?.findLast(
+          (i) =>
+            i.type === 'agentMessage' &&
+            i.phase !== 'commentary' &&
+            i.delivery !== 'async' &&
+            !i.questions?.length,
+        )
+        if (answer) this.info.output = answer.text
+        if (this.info.plan) this.info.output = this.info.plan
+        if (this.context.validate && p.turn.status === 'completed' && !this.expired) {
+          try {
+            const result = JSON.parse(this.info.output)
+            if (!this.context.validate(result)) throw Error()
+            this.info.result = result
+          } catch {
+            return this.finish(
+              'failed',
+              'The model response did not match outputSchema.',
+              'OUTPUT_SCHEMA_VALIDATION_FAILED',
+            )
+          }
+        }
+        this.finish(terminal[p.turn.status] ?? 'failed', p.turn.error?.message)
+      }
+    }
+  }
+  expire() {
+    if (this.info.finishedAt) return
+    this.expired = true
+    const cancelling = this.info.status === 'cancelling'
+    this.info.status = 'cancelling'
+    this.requests.close()
+    this.record('run.expiring')
+    clearTimeout(this.cancelTimer)
+    this.cancelTimer = setTimeout(() => this.finish('timed_out'), this.context.graceMs)
+    if (!cancelling) {
+      const { threadId, turnId } = this.info
+      this.rpc.call('turn/interrupt', { threadId, turnId }).catch(() => this.finish('timed_out'))
+    }
+  }
+  finish(status, error, errorCode) {
+    if (this.info.finishedAt) return
+    if (this.expired) {
+      status = 'timed_out'
+      error = 'Run exceeded its execution deadline.'
+      errorCode = 'RUN_TIMEOUT'
+    }
+    if (status === 'failed') this.info.errorCode = errorCode ?? 'PROVIDER_ERROR'
+    else if (errorCode) this.info.errorCode = errorCode
+    clearTimeout(this.deadline)
+    this.context.validate = null
+    this.requests.close()
+    this.changes.clear()
+    Object.assign(this.info, { status, finishedAt: now() })
+    if (error) this.info.error = error
+    this.record('run.' + status, { status })
+    if (this.saved) this.context.history.save(this.info)
+    this.listeners.clear()
+    clearTimeout(this.cancelTimer)
+    const rpc = this.rpc
+    this.rpc = null
+    rpc?.close()
+    this.context.quota?.invalidate(true)
+  }
+  async wait(seconds) {
+    if (this.info.finishedAt || this.info.pendingRequests || !seconds) return this.info
+    return new Promise((resolve) => {
+      const ready = () => {
+        clearTimeout(timer)
+        this.listeners.delete(observe)
+        resolve(this.info)
+      }
+      const observe = () => {
+        if (this.info.finishedAt || this.info.pendingRequests) ready()
+      }
+      const timer = setTimeout(ready, seconds * 1000)
+      this.listeners.add(observe)
+    })
+  }
+  checkActive() {
+    if (this.info.status !== 'running') throw new Problem(409, 'Run is ' + this.info.status + '.')
+  }
+  async steer(body, check = () => {}) {
+    this.checkActive()
+    if (this.info.provider === 'ollama' && body.mentions?.length)
+      throw new Problem(400, 'Connected app mentions are disabled for Ollama.')
+    const { threadId, turnId } = this.info
+    const { workspace, uploads, modalities } = this.context
+    const input = await prepare(this.rpc, workspace, uploads, modalities, body)
+    this.checkActive()
+    if (this.info.provider === 'openai') {
+      await verifyLogin(this.rpc)
+      this.checkActive()
+      if ((this.rpc.accountKey ?? null) !== this.context.accountKey)
+        throw new Problem(403, 'Codex account changed.', 'ACCOUNT_CHANGED')
+      await requireAllowance(this.rpc)
+      this.checkActive()
+    }
+    check()
+    const result = await this.rpc.call('turn/steer', {
+      threadId,
+      expectedTurnId: turnId,
+      input,
+    })
+    if (result.turnId !== turnId) throw new Problem(409, 'Unexpected turn ID.')
+    if (!this.info.finishedAt)
+      this.record('run.steered', {
+        characters: body.message.length,
+        attachments: body.attachments?.length ?? 0,
+        skills: body.skills?.length ?? 0,
+      })
+    return this.info
+  }
+  async cancel() {
+    this.checkActive()
+    const { threadId, turnId } = this.info
+    this.info.status = 'cancelling'
+    this.requests.close()
+    this.record('run.cancelling')
+    this.cancelTimer = setTimeout(
+      () => this.finish('failed', 'Interrupt timed out. Codex process closed.', 'INTERRUPT_TIMEOUT'),
+      15000,
+    )
+    try {
+      await this.rpc.call('turn/interrupt', { threadId, turnId })
+    } catch (e) {
+      if (!this.info.finishedAt && !this.expired) {
+        clearTimeout(this.cancelTimer)
+        this.info.status = 'running'
+        throw e
+      }
+    }
+    return this.info
+  }
+  after(cursor) {
+    if (cursor < this.events[0].seq - 1)
+      throw new Problem(410, 'Event cursor expired. Restart at after=' + (this.events[0].seq - 1))
+    if (cursor > this.info.lastEventId) throw new Problem(400, 'Cursor exceeds lastEventId.')
+    return this.events.filter((e) => e.seq > cursor)
+  }
+}
+
+// Recovered entries expose only their saved metadata and cannot receive input.
+function archived(entry) {
+  const inactive = () => {
+    throw new Problem(409, 'Run is no longer active.')
+  }
+  return {
+    info: entry.info,
+    context: { accountKey: entry.accountKey },
+    requests: { list: () => ({ requests: [] }), respond: inactive },
+    steer: inactive,
+    cancel: inactive,
+    wait: async () => entry.info,
+    after() {
+      throw new Problem(410, 'Run events expired. Use the saved run metadata.', 'EVENT_CURSOR_EXPIRED')
+    },
+  }
+}
+
+export class Runs {
+  resuming = new Set()
+  records = new Map()
+  clients = new Set()
+  pools = { runs: 0, discovery: 0, quota: 0 }
+  closed = false
+  constructor({
+    workspace = process.cwd(),
+    sandbox,
+    logs,
+    manualRequests = false,
+    connect = (...args) => new Codex(...args),
+    localModels = ollamaModels,
+    quotaIntervalMs,
+    stateDir = logs,
+    uploadSeconds = 900,
+    historyDays = 30,
+    logDays = 0,
+    maxRunSeconds = 3600,
+    graceMs = 3000,
+  }) {
+    Object.assign(this, { workspace, sandbox, logs, connect, manualRequests, localModels })
+    mkdirSync(logs, { recursive: true, mode: 0o700 })
+    for (const [value, name, min, max] of [
+      [maxRunSeconds, 'maxRunSeconds', 1, 86400],
+      [historyDays, 'historyDays', 1, 3650],
+      [logDays, 'logDays', 0, 3650],
+    ]) {
+      if (!Number.isSafeInteger(value) || value < min || value > max)
+        throw Error('Invalid ' + name + '.')
+    }
+    this.uploads = new Uploads(uploadSeconds)
+    this.maxRunSeconds = maxRunSeconds
+    this.graceMs = graceMs
+    this.history = new RunHistory({ stateDir, logs, workspace, historyDays, logDays })
+    this.prune()
+    this.pruneTimer = setInterval(() => this.prune(), 86400000)
+    this.pruneTimer.unref()
+    this.quota = new QuotaMonitor(
+      () =>
+        this.use(
+          async (rpc) => {
+            const quota = await subscriptionQuota(rpc)
+            return { accountKey: rpc.accountKey, quotaKey: rpc.quotaKey, quota }
+          },
+          { quotaRead: true },
+        ),
+      stateDir,
+      quotaIntervalMs,
+    )
+  }
+  prune() {
+    try {
+      const active = new Set(
+        [...this.records.values()].filter((r) => !r.info.finishedAt).map((r) => r.info.id),
+      )
+      const cutoff = this.history.prune(active)
+      for (const [id, run] of this.records)
+        if (Date.parse(run.info.finishedAt) < cutoff) this.records.delete(id)
+    } catch {
+      console.error('Could not prune run history or logs.')
+    }
+  }
+  async use(
+    operation,
+    {
+      keep = false,
+      quotaRead = false,
+      experimental = false,
+      manual = false,
+      provider = 'openai',
+      localModel,
+    } = {},
+  ) {
+    if (this.closed) throw new Problem(503, 'Local server stopped.')
+    // Reserve monitoring capacity even when all six execution slots are busy.
+    const pool = keep ? 'runs' : quotaRead ? 'quota' : 'discovery'
+    if (this.pools[pool] >= { runs: runSlots, quota: 1, discovery: 2 }[pool])
+      throw new Problem(
+        429,
+        'Too many active Codex processes.',
+        keep ? 'RUN_CAPACITY_EXCEEDED' : 'DISCOVERY_CAPACITY_EXCEEDED',
+        2,
+      )
+    const rpc = this.connect(this.workspace, provider, localModel)
+    this.clients.add(rpc)
+    this.pools[pool]++
+    const release = () => {
+      if (this.clients.delete(rpc)) this.pools[pool]--
+    }
+    let retained = false
+    try {
+      await rpc.initialize(experimental, manual)
+      if (provider === 'openai') this.quota.observeAccount(rpc.accountKey)
+      const result = await operation(rpc)
+      if (keep && !rpc.closed) {
+        retained = true
+        const done = rpc.onClose
+        rpc.onClose = (reason) => {
+          release()
+          done(reason)
+        }
+      }
+      return result
+    } catch (error) {
+      if (error.code === 'CHATGPT_LOGIN_REQUIRED') this.quota.forgetAccount()
+      throw error
+    } finally {
+      if (!retained) {
+        release()
+        rpc.close()
+      }
+    }
+  }
+  session() {
+    return this.use(async (rpc) => ({
+      auth: 'chatgpt',
+      manualRequests: this.manualRequests,
+      cliPath: rpc.cliPath ?? 'unknown',
+      cliVersion: rpc.version ?? 'unknown',
+      ordinaryUsageAllowed: await allowance(rpc),
+      workspace: this.workspace,
+      sandbox: this.sandbox,
+    }))
+  }
+  models(includeHidden = false, provider = 'openai') {
+    return this.use(
+      async (rpc) => ({
+        provider,
+        cliVersion: rpc.version ?? 'unknown',
+        models: provider === 'ollama' ? await this.localModels() : await catalog(rpc, includeHidden),
+      }),
+      { provider },
+    )
+  }
+  skills() {
+    return this.use(async (rpc) => ({
+      skills: (await skills(rpc, this.workspace)).map(({ name, description, scope, pluginId }) => ({
+        name,
+        description,
+        scope,
+        pluginId: pluginId ?? null,
+      })),
+    }))
+  }
+  integrations() {
+    return this.use(async (rpc) => ({ integrations: await integrations(rpc, this.workspace) }))
+  }
+  async create(body, clientId = 'owner') {
+    const executionTimeoutSeconds = body.executionTimeoutSeconds ?? this.maxRunSeconds
+    if (
+      !Number.isSafeInteger(executionTimeoutSeconds) ||
+      executionTimeoutSeconds < 1 ||
+      executionTimeoutSeconds > this.maxRunSeconds
+    )
+      throw new Problem(400, 'executionTimeoutSeconds must be between 1 and ' + this.maxRunSeconds + '.')
+    const validate = outputValidator(body.outputSchema)
+    const manual = body.interaction === 'manual'
+    if (manual && !this.manualRequests)
+      throw new Problem(
+        403,
+        'Manual review is disabled. Enable HEADLESS_MANUAL_REQUESTS=1 at server startup.',
+      )
+    if (!manual && body.requestTimeoutSeconds !== undefined)
+      throw new Problem(400, 'Timeout requires manual interaction.')
+    const approvalPolicy = manual ? 'on-request' : 'never'
+    // Never resume an arbitrary local CLI session. Only this service's last saved turn is eligible.
+    if (body.mode === 'plan' && body.outputSchema)
+      throw new Problem(400, 'Use default mode with outputSchema.')
+    const previous = body.previousRunId ? this.get(body.previousRunId, clientId) : null
+    const prior = previous?.info
+    const provider = body.provider ?? prior?.provider ?? 'openai'
+    if (!['openai', 'ollama'].includes(provider)) throw new Problem(400, 'Unknown provider.')
+    if (prior && provider !== prior.provider)
+      throw new Problem(400, 'A saved thread cannot switch providers.')
+    const local = provider === 'ollama'
+    if (!local && body.contextWindow !== undefined)
+      throw new Problem(400, 'contextWindow is supported only for Ollama runs.')
+    if (local && (body.mentions?.length || (body.webSearch && body.webSearch !== 'disabled')))
+      throw new Problem(400, 'Connected app mentions and web search are disabled for Ollama.')
+    if (prior) {
+      if (!prior.persist || body.persist === false)
+        throw new Problem(400, 'Continuation requires a persisted run.')
+      if (
+        !prior.finishedAt ||
+        this.resuming.has(prior.threadId) ||
+        !this.history.isLatest(prior.id, clientId)
+      )
+        throw new Problem(409, 'Resume only the latest finished run in this thread.')
+      this.resuming.add(prior.threadId)
+    }
+    try {
+      const request = { ...body, model: body.model ?? prior?.model }
+      const models = local ? await this.localModels() : undefined
+      const localChoice = local ? select(models, request) : undefined
+      const localModel = local
+        ? forRun(
+            models.find((m) => m.id === localChoice.model),
+            body.contextWindow,
+          )
+        : undefined
+      if (localModel) localChoice.contextWindow = localModel.contextWindow
+      return await this.use(
+        async (rpc) => {
+          const accountKey = local ? null : (rpc.accountKey ?? null)
+          if (!local && (previous || body.persist) && !accountKey)
+            throw new Problem(403, 'Cannot verify account for persisted run.', 'ACCOUNT_UNCONFIRMED')
+          if (previous && previous.context.accountKey !== accountKey)
+            throw new Problem(403, 'Saved thread requires the original account.', 'ACCOUNT_CHANGED')
+          const available = models ?? (await catalog(rpc))
+          const choice = localChoice ?? select(available, request)
+          const modalities = available.find((m) => m.id === choice.model).inputModalities
+          const expectedProvider = local ? localProvider : 'openai'
+          const context = {
+            history: this.history,
+            accountKey,
+            clientId,
+            validate,
+            executionTimeoutSeconds,
+            graceMs: this.graceMs,
+            baseline: prior ? (prior.status === 'completed' ? (prior.usage ?? null) : null) : undefined,
+            quota: local ? null : this.quota,
+            manual,
+            seconds: body.requestTimeoutSeconds ?? 120,
+            workspace: this.workspace,
+            uploads: this.uploads.forClient(clientId),
+            modalities,
+          }
+          const input = await prepare(rpc, this.workspace, context.uploads, modalities, body)
+          const persist = !!prior || body.persist === true
+          const config = {}
+          if (body.webSearch) config.web_search = body.webSearch
+          if (body.verbosity) config.model_verbosity = body.verbosity
+          const t = await rpc.call(prior ? 'thread/resume' : 'thread/start', {
+            model: choice.model,
+            modelProvider: expectedProvider,
+            cwd: this.workspace,
+            sandbox: this.sandbox,
+            approvalPolicy,
+            ...(manual ? { approvalsReviewer: 'user' } : {}),
+            config,
+            ...(prior ? { threadId: prior.threadId, excludeTurns: true } : { ephemeral: !persist }),
+          })
+          if (prior && t.thread.id !== prior.threadId)
+            throw new Problem(502, 'Unexpected resumed thread.')
+          if (
+            t.modelProvider !== expectedProvider ||
+            t.model !== choice.model ||
+            t.approvalPolicy !== approvalPolicy ||
+            (manual && t.approvalsReviewer !== 'user') ||
+            t.sandbox.type !== (this.sandbox === 'read-only' ? 'readOnly' : 'workspaceWrite')
+          )
+            throw new Problem(503, 'Codex did not confirm the requested model, provider or permissions.')
+          if (!local) {
+            await verifyLogin(rpc)
+            await requireAllowance(rpc)
+          }
+          if (!local && (rpc.accountKey ?? null) !== accountKey)
+            throw new Problem(403, 'Codex account changed.', 'ACCOUNT_CHANGED')
+          const run = new Run(rpc, this.logs, choice, t.thread.id, context, persist)
+          await run.start(input, body)
+          this.records.set(run.info.id, run)
+          for (const [id, record] of this.records) {
+            if (this.records.size <= recentLimit) break
+            if (record.info.finishedAt) this.records.delete(id)
+          }
+          return run.info
+        },
+        { keep: true, experimental: !!body.mode || manual, manual, provider, localModel },
+      )
+    } finally {
+      if (prior) this.resuming.delete(prior.threadId)
+    }
+  }
+
+  get(id, clientId = 'owner') {
+    const run = this.records.get(id)
+    if (run?.context.clientId === clientId) return run
+    const saved = this.history.read(id, clientId)
+    if (saved) return archived(saved)
+    throw new Problem(404, 'Run not found.')
+  }
+  list(clientId = 'owner') {
+    const latest = [...this.records.values()]
+      .filter((run) => run.context.clientId === clientId)
+      .map((run) => run.info)
+      .reverse()
+    for (const saved of this.history.list(clientId)) if (!this.records.has(saved.id)) latest.push(saved)
+    return { runs: latest.slice(0, 100) }
+  }
+  delete(id, clientId = 'owner', deleteLog = false) {
+    const { info } = this.get(id, clientId)
+    if (!info.finishedAt || this.resuming.has(info.threadId)) throw new Problem(409, 'Run is active.')
+    this.history.delete(id, clientId, deleteLog)
+    this.records.delete(id)
+    return { deleted: true }
+  }
+  close() {
+    if (this.closed) return
+    this.closed = true
+    clearInterval(this.pruneTimer)
+    this.quota.close()
+    for (const run of this.records.values())
+      if (!run.info.finishedAt) run.finish('interrupted', 'Local server stopped.', 'RUN_INTERRUPTED')
+    for (const rpc of this.clients) rpc.close('Local server stopped.')
+    this.history.close()
+  }
+}

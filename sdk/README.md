@@ -1,0 +1,221 @@
+# codex-headless-client
+
+Typed ES module for a trusted local app on Node.js 22.19 or newer. The generated paths and response types come from the server's OpenAPI 3.1 contract. Set `CODEX_HEADLESS_TOKEN` in your backend environment to a local app credential. For the example below, issue one in the server project with `npm run --silent token create notes discovery:read,runs:create,runs:read` and use the returned token value. Keep it out of browser code and version control. This example uses the CLI’s ChatGPT login and starts an OpenAI turn.
+
+```js
+import { CodexClient } from 'codex-headless-client'
+
+const codex = new CodexClient({
+  token: process.env.CODEX_HEADLESS_TOKEN,
+  baseUrl: 'http://127.0.0.1:8787'
+})
+console.log(await codex.getSession())
+const models = await codex.listModels()
+const model = models.find(m => m.isDefault) ?? models[0]
+const run = await codex.startRun({
+  prompt: 'Review this project and summarize the main components.',
+  model: model.id,
+  effort: 'Light'
+})
+console.log(run.id)
+for await (const event of codex.streamEvents(run.id)) {
+  if (event.type === 'message.delta') process.stdout.write(event.text)
+}
+const result = await codex.getRun(run.id)
+console.log(result.status, result.error ?? result.output)
+```
+
+If your app has `runs:steer` or `runs:cancel`, while the turn is active call `codex.steerRun(run.id, 'Focus on error handling')` or `codex.cancelRun(run.id)`. Use `await codex.wait(run.id, AbortSignal.timeout(120000))` to wait for a terminal state or a pending manual request. Terminal statuses are `completed`, `failed`, `cancelled`, `timed_out` and `interrupted`. Aborting observation leaves the run active.
+
+Use `listEvents(id, { after, limit })` for pages and `listRuns()` to find recent IDs. The raw OpenAPI client is available as `codex.api`. Additional operations below require their own scopes. Keep one scoped credential per app and grant only the operations it needs.
+
+## Capabilities, deadlines and retries
+
+```js
+const status = await codex.getCapabilities()
+console.log(status.serverVersion, status.cliVersion, status.providers)
+if (!status.providers.ollama.ready) throw new Error(status.providers.ollama.message)
+
+const request = { idempotencyKey: crypto.randomUUID() }
+const body = {
+  provider: 'ollama',
+  prompt: 'Extract the tasks from these notes. Order paper and schedule pickup.',
+  executionTimeoutSeconds: Math.min(120, status.maxRunSeconds)
+}
+const started = await codex.startRun(body, { waitSeconds: 10 }, request)
+console.log(started.id, started.status)
+```
+
+`getCapabilities(signal?)` uses `discovery:read` to check CLI initialization, provider readiness, feature availability, manual review and the maximum run deadline. It can contact both providers without starting a turn. For Ollama-only discovery, use `listModels({provider:'ollama'})`. A successful handshake cannot guarantee that a specific model will complete a run.
+
+The execution deadline bounds the agent turn. `waitSeconds` controls how long the HTTP call waits. `requestTimeoutSeconds` applies to individual manual requests. The SDK never automatically repeats a mutation. To repeat a lost submission safely in the same server process, keep the same client, input and `idempotencyKey`. Use `startRunWithFiles(body, files, query, request)` for multipart. Keys last up to 24 hours. A changed request under the same key returns 409. Check state before resubmitting after a restart or an uncertain outcome.
+
+`streamEvents(id, {after, signal, maxRetries})` reconnects after a temporary transport failure with the last received event sequence. It defaults to three retries with bounded backoff. Set `maxRetries: 0` to disable recovery. Explicit HTTP failures surface as `CodexError` with `status` and optional `code` and `retryAfterSeconds`. A 410 raises `EventCursorExpiredError` with the last requested cursor in `after`. Read `getRun(id)` again and, if still live, resume at its `lastEventId` after accounting for any missing events. The helper never silently skips a gap.
+
+## Saved conversations and deletion
+
+`usage` is the cumulative token count for a thread. Use `turnUsage` for a single turn when a reliable baseline is available. A missing delta means unknown. Neither number measures remaining plan allowance.
+
+When you set `persist: true`, the adapter saves minimal metadata for eligible continuations. Restored records have `restored: true` and may lack prior output or replay events. Continue only the latest saved run using the same client, workspace and provider. The CLI manages the underlying conversation separately.
+
+- `deleteRun(id)` removes a finished run from adapter history. Add `{deleteLog:true}` as the second argument to remove its activity log too. This requires `runs:delete` and leaves CLI-managed threads untouched.
+- `deleteUpload(id)` releases one of your temporary upload handles.
+- `deleteQuotaHistory()` is owner-only. It clears local samples across accounts. Future reads can record new readings and your plan usage stays unchanged.
+
+## Providers and models
+
+```js
+const providers = await codex.listProviders()
+for (const { id: provider } of providers) {
+  try {
+    const models = await codex.listModels({ provider })
+    console.log(provider, models.filter(m => m.selectable).map(m => [m.id, m.efforts]))
+  } catch (err) {
+    console.error(provider, err.message)
+  }
+}
+const local = await codex.startRun(
+  { provider: 'ollama', prompt: 'What is 16 + 27?' },
+  { waitSeconds: 90 },
+)
+console.log(local.provider, local.model, local.status, local.output)
+```
+
+The SDK exports `Provider` and `ProviderId`. Pass `provider: 'openai'` or `provider: 'ollama'` in the same typed `Start` object for `startRun`, `run` and `startRunWithFiles`. Multipart settings are serialized automatically. Both discovery and new runs default to OpenAI. Continued runs inherit the original provider. To change providers start a new thread. The ChatGPT session check applies to OpenAI only. There is no cross-provider fallback.
+
+## Local monitoring
+
+With `monitor:read`, use `const activity = await codex.getMonitor()` for aggregate OpenAI and Ollama activity across clients in this server process. `activity.occupied` includes workers in startup. Each entry in `activity.providers` gives counts and `totalTokens` for finished turns with known deltas, with coverage in `measuredTurns`. Only recent in-memory runs count. This scope does not grant access to any run details or subscription data. Use a dedicated display credential for the server’s `/dashboard`.
+
+## Live Codex subscription quota
+
+```ts
+const quota = await codex.getQuota({ provider: 'openai' }) // or codex.getQuota()
+for (const key of ['fiveHour', 'weekly'] as const) {
+  const window = quota[key]
+  const remaining = window ? window.remainingPercent + '% remaining' : 'Unavailable'
+  const reset = window?.resetsAt ? new Date(window.resetsAt).toLocaleString() : 'Unknown'
+  console.log(key, remaining, reset)
+}
+```
+
+The SDK exports `Quota`, `QuotaWindow`, `QuotaHistory` and `QuotaEvent`. Use `fetchedAt` to show when the subscription was last checked. The server shares a 60-second cache across apps. Use `refresh: true` for a refresh button. Only OpenAI has subscription quota. These calls never start a model turn.
+
+```ts
+const fresh = await codex.getQuota({ refresh: true })
+const page = await codex.getQuotaHistory({ limit: 20 })
+console.log(fresh.fetchedAt, page.samples)
+if (page.nextBefore !== null) {
+  const older = await codex.getQuotaHistory({ limit: 20, before: page.nextBefore })
+  console.log(older.samples)
+}
+
+async function watchQuota(signal: AbortSignal) {
+  for await (const event of codex.streamQuota({ signal })) {
+    if (event.type === 'quota.error') {
+      console.warn(event.status, event.error)
+      continue
+    }
+    const { fetchedAt, fiveHour, weekly } = event.quota
+    console.log(fetchedAt, fiveHour?.remainingPercent, weekly?.remainingPercent)
+  }
+}
+```
+
+Pass an `AbortController` signal and call `abort()` when the view closes, or break out of the loop. Catch cancellation in the caller. Initial HTTP errors throw `CodexError`. A temporary `quota.error` leaves the stream connected for retries. Account changes or loss of authorization can close it. If the transport drops, reconnect to get the current snapshot. One timer polls for all connected apps. OpenAI run completion also refreshes quota. Use `quota:read` to see recorded readings for the current account, newest first, across restarts. History may have gaps when idle. History queries can check the current login and remote limits to select the correct account.
+
+## Ollama context window (v1.4.0)
+
+```js
+const runWithWindow = await codex.startRun({
+  provider: 'ollama', model: 'gemma4:12b', contextWindow: 131072,
+  prompt: 'Explain context compaction in two sentences.',
+})
+console.log(runWithWindow.contextWindow)
+```
+
+Pass the same `contextWindow` property to `run` or `startRunWithFiles`. Use a positive whole number of tokens up to the selected model's `maxContextWindow` from `listModels({ provider: 'ollama' })`. Each omitted value uses the model's default `contextWindow` of at most 65,536 tokens, including on resumed threads. This configures Codex for one run. Your Ollama runner may impose a lower limit.
+
+## Start a run with files in one request
+
+```js
+import { readFileSync } from 'node:fs'
+
+const started = await codex.startRunWithFiles(
+  { prompt: 'Compare these notes.', effort: 'Medium' },
+  [
+    new File([readFileSync('./before.txt')], 'before.txt'),
+    new File([readFileSync('./after.txt')], 'after.txt'),
+  ],
+  { waitSeconds: 30 },
+)
+const answer = started.finishedAt ? started : await codex.wait(started.id)
+console.log(answer.status, answer.output)
+```
+
+Pass a nonempty array of Node.js or browser `File` objects. This uses multipart **POST /v1/runs** directly and accepts the same typed run settings as `startRun`. The optional settings field is limited to 1 MiB. Up to ten attachments may total 8 MiB and 256,000 text characters. Use `uploadFile` for reusable IDs.
+
+## Upload and get a structured result
+
+```js
+import { openAsBlob } from 'node:fs'
+
+const file = await codex.uploadFile('report.pdf', await openAsBlob('./report.pdf'))
+try {
+  const answer = await codex.run({
+    model: 'gpt-6.3-astra',
+    effort: 'Light',
+    prompt: 'Return the title of the uploaded report.',
+    attachments: [{ uploadId: file.id }],
+    outputSchema: {
+      type: 'object',
+      properties: { title: { type: 'string' } },
+      required: ['title'],
+      additionalProperties: false
+    }
+  }, AbortSignal.timeout(90000))
+  if (answer.status !== 'completed') throw new Error(answer.error ?? answer.status)
+  console.log(answer.result, answer.usage)
+} finally {
+  await codex.deleteUpload(file.id)
+}
+```
+
+Use `startRun(body, {waitSeconds:30})` for a bounded HTTP wait that preserves the run ID. The helper `run(body, signal)` starts a run and waits for completion or manual input. Use `listModels()`, `listSkills()` and `listIntegrations()` to discover settings before starting. Use `persist:true` then `previousRunId: answer.id` for another turn in the same thread. Codex may store messages and files when persistence is enabled.
+
+```js
+await codex.steerRun(run.id, {
+  message: 'Check these additional notes too.',
+  attachments: [{ name: 'notes.md', text: 'Verify model IDs and effort values.' }],
+  skills: ['openai-docs']
+})
+```
+
+Use names and IDs returned by the server. Raw paths, credentials and arbitrary CLI flags are not accepted.
+
+## Manual review
+
+Start the service with `HEADLESS_MANUAL_REQUESTS=1 npm run up` after stopping it. Check `(await codex.getCapabilities()).manualRequests`. Each run defaults to non-interactive. When opting in, handle early returns from `wait` for pending requests. Only grant `requests:read` and `requests:respond` to trusted applications. Review requests must belong to the same authorized client as the run.
+
+```js
+// reviewWithHuman is your app's own dialog. It must show the full request.
+// It should return a Decision, for example { decision: 'decline' }.
+async function runWithReview(codex, prompt, reviewWithHuman) {
+  let run = await codex.startRun({ prompt, interaction: 'manual', requestTimeoutSeconds: 120 })
+  while (!run.finishedAt) {
+    run = await codex.wait(run.id)
+    if (!run.pendingRequests) continue
+    for (const request of await codex.listRequests(run.id)) {
+      const response = await reviewWithHuman(request)
+      try {
+        await codex.respondToRequest(run.id, request.id, response)
+      } catch (error) {
+        if (error.status !== 409) throw error
+      }
+    }
+  }
+  return run
+}
+```
+
+Show every file change, command and permission scope to the human. Use `{decision:'approve'}` only for explicit approval of the displayed operation. For questions, use `{decision:'answer',answers:{q1:'CSV'}}` with the returned IDs. Some questions request consent for external actions. Never auto-select an answer. Timeouts decline unanswered requests, and asynchronous questions can close sooner when the turn ends.

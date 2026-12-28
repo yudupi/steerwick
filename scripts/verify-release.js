@@ -23,9 +23,18 @@ try {
   ]
   assert.deepEqual(pack.files.map((file) => file.path).sort(), expected.sort())
   writeFileSync(join(temp, 'package.json'), '{"private":true,"type":"module"}')
+  // npm ci can cache tarballs without the registry metadata a new consumer
+  // needs to resolve the SDK's dependency ranges.
   execFileSync(
     'npm',
-    ['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', join(temp, pack.filename)],
+    [
+      'install',
+      '--prefer-offline',
+      '--ignore-scripts',
+      '--no-audit',
+      '--no-fund',
+      join(temp, pack.filename),
+    ],
     { cwd: temp, stdio: 'inherit' },
   )
   for (const file of expected) {

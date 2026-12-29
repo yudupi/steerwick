@@ -52,6 +52,9 @@ export class SteerwickClient {
     async health() {
         return unpack(await this.api.GET('/health'));
     }
+    async getAccess(signal) {
+        return unpack(await this.api.GET('/v1/access', { signal }));
+    }
     async getMonitor(signal) {
         return unpack(await this.api.GET('/v1/monitor', { signal }));
     }

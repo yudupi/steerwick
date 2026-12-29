@@ -45,6 +45,34 @@ Use a path such as `"examples/notes/sample.md"` in the files list to read a file
 
 For an OpenAI run, explicitly choose `"provider": "openai"` and an available model from `list_models("openai")`. This uses your CLI-managed ChatGPT plan and can send content to OpenAI. New runs default to OpenAI. Specify Ollama for local inference.
 
+## App permissions and run overrides
+
+Use `client.get_access()` with `discovery:read` to inspect the caller’s workspace, scope list and effective sandbox without contacting a provider. Use `runs:create` and `runs:read` for the workflow below. The example assumes an existing `drafts` folder under the app workspace.
+
+```python
+access = client.get_access()
+print(access["workspace"], access["sandbox"], access["scopes"])
+
+review: schema.Start = {
+    "provider": "ollama",
+    "workspace": "drafts",
+    "sandbox": "read-only",
+    "prompt": "Check the Markdown drafts for missing headings."
+}
+result = client.run(review)
+print(result["status"], result["workspace"], result["sandbox"])
+
+if access["sandbox"] == "workspace-write":
+    started = client.start_run_with_files(
+        {"provider": "ollama", "workspace": "drafts", "sandbox": "workspace-write",
+         "prompt": "Create outline.md from the attachment if the file does not exist."},
+        [("notes.txt", b"Choose a venue. Send invitations.")],
+    )
+    print(client.wait(started["id"])["status"])
+```
+
+Both JSON and multipart starts use `schema.Start`. Set `workspace` to a permitted absolute path or relative child. Omit it for the app root. App tokens default to `read-only`. Writes require `STEERWICK_SANDBOX=workspace-write` on the server and `--sandbox workspace-write` on the token. A saved thread keeps its folder and cannot gain write access after a read-only turn. Catch `SteerwickError` and inspect `exc.code` for `WORKSPACE_DENIED`, `SANDBOX_DENIED` or `WORKSPACE_CONFLICT`. See the [developer guide](../docs/developer-guide.md#configure-two-applications).
+
 ## Conversation and review
 
 ```python

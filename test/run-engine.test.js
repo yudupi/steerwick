@@ -387,3 +387,30 @@ test('concurrent continuations from separate server instances can start only one
   assert.equal(results.find((r) => r.status === 'rejected').reason.statusCode, 409)
   assert.equal(connections.filter((r) => r.calls.includes('turn/start')).length, 2)
 })
+
+test('saved child workspace is restored after restart and cannot widen to the app root', async (t) => {
+  const { start, connections } = setup(t)
+  const first = start()
+  const workspace = mkdtempSync(join(first.workspace, 'reports-'))
+  const drafts = mkdtempSync(join(workspace, 'drafts-'))
+  const client = { id: 'reporter', workspace, sandbox: 'workspace-write' }
+  const run = await first.create(
+    { prompt, persist: true, provider: 'ollama', workspace: drafts, sandbox: 'read-only' },
+    client,
+  )
+  connections.at(-1).complete()
+  first.close()
+  const second = start({ sandbox: 'workspace-write' })
+  assert.equal(second.list(client).runs[0].workspace, drafts)
+  await assert.rejects(second.create({ prompt, previousRunId: run.id, workspace: '.' }, client), {
+    code: 'WORKSPACE_CONFLICT',
+  })
+  await assert.rejects(
+    second.create({ prompt, previousRunId: run.id, sandbox: 'workspace-write' }, client),
+    { code: 'SANDBOX_DENIED' },
+  )
+  const next = await second.create({ prompt, previousRunId: run.id }, client)
+  assert.equal(next.workspace, drafts)
+  assert.equal(next.sandbox, 'read-only')
+  assert.equal(connections.length, 2)
+})

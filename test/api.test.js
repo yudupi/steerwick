@@ -3,7 +3,16 @@ import { zipSync, strToU8 } from 'fflate'
 import { setTimeout as delay } from 'node:timers/promises'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import SwaggerParser from '@apidevtools/swagger-parser'
@@ -97,7 +106,7 @@ class FakeCodex {
           thread: { id: 'thread' },
           model: params.model,
           modelProvider: this.forceProvider ?? params.modelProvider,
-          sandbox: { type: 'readOnly' },
+          sandbox: { type: this.mode === 'workspace-write' ? 'workspaceWrite' : 'readOnly' },
           approvalPolicy: params.approvalPolicy,
           approvalsReviewer: params.approvalsReviewer,
         }
@@ -124,12 +133,13 @@ async function fixture(t, overrides = {}) {
   const runs = new Runs({
     quotaIntervalMs: overrides.quotaIntervalMs,
     manualRequests: overrides.manualRequests ?? false,
-    workspace: process.cwd(),
-    sandbox: 'read-only',
+    workspace: overrides.workspace ?? process.cwd(),
+    workspaceRoots: overrides.workspaceRoots,
+    sandbox: overrides.sandbox ?? 'read-only',
     logs,
     localModels: overrides.localModels,
-    connect: (_, provider, model) => {
-      const rpc = Object.assign(new FakeCodex(), overrides, { provider, model })
+    connect: (cwd, provider, model, mode) => {
+      const rpc = Object.assign(new FakeCodex(), overrides, { provider, model, cwd, mode })
       connections.push(rpc)
       return rpc
     },
@@ -158,6 +168,10 @@ test('OpenAPI validates and local Swagger assets are available', async (t) => {
   await SwaggerParser.validate('openapi.json')
   const spec = JSON.parse(readFileSync('openapi.json', 'utf8'))
   assert.deepEqual(await (await fetch(baseUrl + '/openapi.json')).json(), spec)
+  assert.deepEqual(spec.components.schemas.Access.properties.scopes.items.enum, scopes)
+  const examples = spec.paths['/v1/runs'].post.requestBody.content['application/json'].examples
+  assert.equal(examples.writeWorkspace.value.sandbox, 'workspace-write')
+  assert.equal(examples.inspectWorkspace.value.sandbox, 'read-only')
   assert.equal((await client.health()).status, 'ok')
   for (const path of ['/docs', '/docs/init.js', '/docs/swagger-ui.css', '/docs/swagger-ui-bundle.js']) {
     assert.equal((await fetch(baseUrl + path)).status, 200)
@@ -1386,3 +1400,154 @@ test('Steerwick serves branded local pages, contract and shared icon', async (t)
   assert.equal(sdk.CodexClient, sdk.SteerwickClient)
   assert.equal(sdk.CodexError, sdk.SteerwickError)
 })
+
+async function workspaceFixture(t, sandbox = 'workspace-write') {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'sw-grants-')))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const [workspace, writer, reader, drafts, outside] = [
+    'default',
+    'app',
+    'app-other',
+    'app/drafts',
+    'outside',
+  ].map((name) => join(dir, name))
+  const workspaceRoots = [workspace, writer, reader]
+  for (const name of [...workspaceRoots, drafts, outside]) mkdirSync(name)
+  const server = await fixture(t, { workspace, workspaceRoots, sandbox, localModels })
+  const issue = (grant, allowed = scopes) =>
+    new SteerwickClient({
+      baseUrl: server.baseUrl,
+      token: server.access.create('example', allowed, grant).token,
+    })
+  return { ...server, workspace, writer, reader, drafts, outside, issue }
+}
+
+test('each credential sees its own workspace, scope and sandbox without a provider login', async (t) => {
+  const { client, issue, writer, reader, workspace, connections } = await workspaceFixture(t)
+  const a = issue({ workspace: writer, sandbox: 'workspace-write' })
+  const b = issue({ workspace: reader })
+  const policy = await a.getAccess()
+  assert.deepEqual(policy, {
+    owner: false,
+    scopes,
+    workspace: writer,
+    workspaceRoots: [writer],
+    sandbox: 'workspace-write',
+    serverSandbox: 'workspace-write',
+    manualRequests: false,
+  })
+  assert.equal((await client.getAccess()).owner, true)
+  assert.deepEqual((await client.getAccess()).workspaceRoots, [workspace, writer, reader])
+  assert.equal((await b.getAccess()).sandbox, 'read-only')
+  assert.equal((await issue({}).getAccess()).workspace, workspace)
+  await assert.rejects(issue({}, ['quota:read']).getAccess(), { status: 403 })
+  assert.equal(connections.length, 0)
+  assert.equal((await b.getSession()).workspace, reader)
+  assert.equal((await b.getCapabilities()).sandbox, 'read-only')
+  await b.listSkills()
+  await b.listIntegrations()
+  await b.listModels()
+  for (const rpc of connections) {
+    assert.equal(rpc.cwd, reader)
+    assert.equal(rpc.mode, 'read-only')
+    for (const call of rpc.calls.filter((c) => c.params?.cwds))
+      assert.deepEqual(call.params.cwds, [reader])
+  }
+})
+
+test('deny excess modes, unavailable roots, traversal, prefix matches and symlink escapes before launch', async (t) => {
+  const { client, issue, writer, reader, workspace, outside, connections } = await workspaceFixture(t)
+  const app = issue({ workspace: writer })
+  const prompt = 'check'
+  symlinkSync(reader, join(writer, 'escape'))
+  writeFileSync(join(writer, 'file'), 'example')
+  for (const path of ['escape', reader, workspace, outside, 'absent', 'file', '/']) {
+    await assert.rejects(app.startRun({ prompt, workspace: path }), {
+      status: 403,
+      code: 'WORKSPACE_DENIED',
+    })
+  }
+  for (const body of [
+    { workspace: '../app-other' },
+    { workspace: '~' },
+    { workspace: ' ' },
+    { workspace: 'a\0b' },
+    { sandbox: 'full-access' },
+  ])
+    await assert.rejects(app.startRun({ prompt, ...body }), { status: 400 })
+  await assert.rejects(issue({ workspace: outside }).getAccess(), { code: 'WORKSPACE_DENIED' })
+  await assert.rejects(client.startRun({ prompt, workspace: outside }), { status: 403 })
+  await assert.rejects(issue({}).startRun({ prompt, workspace: writer }), { status: 403 })
+  await assert.rejects(app.startRun({ prompt, sandbox: 'workspace-write' }), { code: 'SANDBOX_DENIED' })
+  await assert.rejects(
+    app.startRunWithFiles({ prompt, sandbox: 'workspace-write' }, [new File(['hi'], 'test.txt')]),
+    { code: 'SANDBOX_DENIED' },
+  )
+  renameSync(writer, writer + '-moved')
+  symlinkSync(reader, writer)
+  await assert.rejects(app.startRun({ prompt }), { status: 403 })
+  assert.equal(connections.length, 0)
+})
+
+test('server read-only overrides a write grant and unconfigured app tokens default to read-only', async (t) => {
+  const { issue, writer, connections } = await workspaceFixture(t, 'read-only')
+  const app = issue({ workspace: writer, sandbox: 'workspace-write' })
+  assert.equal((await app.getAccess()).sandbox, 'read-only')
+  await assert.rejects(app.startRun({ prompt: 'test', sandbox: 'workspace-write' }), { status: 403 })
+  assert.equal(connections.length, 0)
+  const info = await app.startRun({ prompt: 'test' })
+  assert.equal(info.sandbox, 'read-only')
+  assert.equal(connections[0].mode, 'read-only')
+})
+
+for (const provider of ['openai', 'ollama'])
+  test(
+    provider + ' binds JSON and multipart workers, saved turns and idempotency to app policy',
+    async (t) => {
+      const { issue, writer, reader, drafts, connections, runs } = await workspaceFixture(t)
+      const app = issue({ workspace: writer, sandbox: 'workspace-write' })
+      const other = issue({ workspace: reader })
+      const prompt = 'test'
+      const body = { provider, prompt, persist: true, workspace: 'drafts', skills: ['demo'] }
+      const opts = { idempotencyKey: 'same' }
+      const first = await app.startRun(body, {}, opts)
+      const worker = connections.at(-1)
+      assert.equal(first.workspace, drafts)
+      assert.equal(first.sandbox, 'workspace-write')
+      assert.equal(worker.cwd, drafts)
+      assert.equal(worker.mode, 'workspace-write')
+      assert.equal(worker.calls.find((c) => c.method === 'thread/start').params.cwd, drafts)
+      assert.deepEqual(worker.calls.find((c) => c.method === 'skills/list').params.cwds, [drafts])
+      assert.equal((await app.startRun(body, {}, opts)).id, first.id)
+      await assert.rejects(app.startRun({ ...body, sandbox: 'read-only' }, {}, opts), { status: 409 })
+      const second = await other.startRunWithFiles({ prompt, provider, workspace: reader }, [
+        new File(['hi'], 'note.txt'),
+      ])
+      assert.equal(second.workspace, reader)
+      assert.equal(second.sandbox, 'read-only')
+      assert.equal(connections.at(-1).cwd, reader)
+      assert.equal(connections.at(-1).mode, 'read-only')
+      await assert.rejects(other.getRun(first.id), { status: 404 })
+      worker.complete()
+      runs.records.delete(first.id)
+      const restored = await app.getRun(first.id)
+      assert.equal(restored.workspace, drafts)
+      assert.equal(restored.sandbox, 'workspace-write')
+      await assert.rejects(app.startRun({ prompt, previousRunId: first.id, workspace: writer }), {
+        code: 'WORKSPACE_CONFLICT',
+      })
+      const next = await app.startRun({ prompt, previousRunId: first.id, sandbox: 'read-only' })
+      assert.equal(next.workspace, drafts)
+      assert.equal(next.sandbox, 'read-only')
+      assert.equal(connections.at(-1).mode, 'read-only')
+      assert.equal(connections.at(-1).calls.find((c) => c.method === 'thread/resume').params.cwd, drafts)
+      connections.at(-1).complete()
+      await assert.rejects(
+        app.startRun({ prompt, previousRunId: next.id, sandbox: 'workspace-write' }),
+        { code: 'SANDBOX_DENIED' },
+      )
+      const last = await app.startRun({ prompt, previousRunId: next.id })
+      assert.equal(last.sandbox, 'read-only')
+      assert.equal(last.workspace, drafts)
+    },
+  )

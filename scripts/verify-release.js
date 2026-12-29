@@ -49,8 +49,9 @@ try {
     const client = new SteerwickClient({token: 'fixture'})
     export async function example(input: Start): Promise<Run> {
       const caps = await client.getCapabilities()
+      const {workspace, sandbox} = await client.getAccess()
       const occupied: number = (await client.getMonitor()).occupied
-      const run = await client.startRun({...input, executionTimeoutSeconds: caps.maxRunSeconds}, {}, {idempotencyKey:'example'})
+      const run = await client.startRun({...input, workspace, sandbox, executionTimeoutSeconds: caps.maxRunSeconds}, {}, {idempotencyKey:'example'})
       for await (const event of client.streamEvents(run.id, {maxRetries:1})) console.log(event.seq)
       return client.getRun(run.id)
     }

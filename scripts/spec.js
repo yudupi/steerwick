@@ -1,5 +1,7 @@
 // The emitted contract drives both the HTTP router and the TypeScript client.
 import { writeFileSync } from 'node:fs'
+import { scopes as appScopes } from '../src/access.js'
+import { sandboxes } from '../src/workspaces.js'
 
 const ref = (name) => ({ $ref: '#/components/schemas/' + name })
 const str = { type: 'string' }
@@ -43,6 +45,7 @@ const inputs = {
   mentions: { ...names, description: 'Installed app and plugin IDs from GET /v1/integrations.' },
 }
 const interaction = one('none', 'manual')
+const sandbox = one(...sandboxes)
 const provider = one('openai', 'ollama')
 const tokenWindow = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER }
 const runWindow = {
@@ -187,11 +190,27 @@ const schemas = {
     recentLimit: num,
     providers: array(ref('ProviderActivity')),
   }),
+  Access: object({
+    owner: bool,
+    scopes: array(one(...appScopes)),
+    workspace: { ...str, description: 'Default physical directory for new runs with this token.' },
+    workspaceRoots: {
+      ...array(str),
+      description: 'The directory trees this credential may select. An app sees only its own root.',
+    },
+    sandbox: {
+      ...sandbox,
+      description:
+        'Effective default and maximum for new runs. Write access requires both server and token permission.',
+    },
+    serverSandbox: sandbox,
+    manualRequests: bool,
+  }),
   Capabilities: object({
     serverVersion: str,
     cliVersion: { type: ['string', 'null'] },
     cliCompatible: bool,
-    sandbox: str,
+    sandbox,
     manualRequests: bool,
     maxRunSeconds: num,
     providers: object({
@@ -218,7 +237,7 @@ const schemas = {
     auth: { const: 'chatgpt', type: 'string' },
     ordinaryUsageAllowed: { type: ['boolean', 'null'] },
     workspace: str,
-    sandbox: { type: 'string', enum: ['read-only', 'workspace-write'] },
+    sandbox,
   }),
   Effort: object({ id: str, label: str, description: str }),
   Model: object({
@@ -244,6 +263,19 @@ const schemas = {
   Start: object(
     {
       prompt,
+      workspace: {
+        ...str,
+        minLength: 1,
+        maxLength: 4096,
+        pattern: '\\S',
+        description:
+          'Existing directory under the app root. Use a relative subdirectory or an allowed absolute path. No ~ expansion or parent traversal. Omit to inherit the app root or the saved thread directory.',
+      },
+      sandbox: {
+        ...sandbox,
+        description:
+          'Use read-only to inspect files or workspace-write to permit edits inside this directory. Both server and token must allow writes. A continuation may reduce access, never increase it.',
+      },
       contextWindow: {
         ...tokenWindow,
         description:
@@ -327,6 +359,8 @@ const schemas = {
   Run: object(
     {
       id: { ...str, format: 'uuid' },
+      workspace: { ...str, description: 'Effective physical directory used for the run.' },
+      sandbox,
       provider,
       contextWindow: runWindow,
       threadId: str,
@@ -361,7 +395,19 @@ const schemas = {
       error: str,
       lastEventId: num,
     },
-    ['id', 'threadId', 'turnId', 'provider', 'model', 'effort', 'status', 'startedAt', 'lastEventId'],
+    [
+      'id',
+      'workspace',
+      'sandbox',
+      'threadId',
+      'turnId',
+      'provider',
+      'model',
+      'effort',
+      'status',
+      'startedAt',
+      'lastEventId',
+    ],
   ),
   Runs: object({ runs: array(ref('Run')) }),
   Activity: object(
@@ -397,6 +443,7 @@ const run = '/v1/runs/{id}'
 const paths = {}
 const scopes = {
   getMonitor: 'monitor:read',
+  getAccess: 'discovery:read',
   getSession: 'discovery:read',
   getCapabilities: 'discovery:read',
   listProviders: 'discovery:read',
@@ -491,7 +538,8 @@ function endpoint(method, path, operationId, summary, returns, options = {}) {
   }
   if (path !== '/health') {
     const scope = scopes[operationId]
-    if (!scope) throw Error('Specify required access for ' + operationId)
+    if (!scope || (scope !== 'owner' && !appScopes.includes(scope)))
+      throw Error('Specify required access for ' + operationId)
     op['x-required-scope'] = scope
     op.description =
       (description ? description + '\n\n' : '') +
@@ -548,7 +596,7 @@ endpoint(
   'Deleted',
   {
     description:
-      'Removes all stored quota samples across accounts, including legacy records. Future reads may add new readings. Does not reset your subscription.',
+      'Removes all stored quota samples across accounts, including older records. Future reads may add new readings. Does not reset your subscription.',
   },
 )
 endpoint('delete', run, 'deleteRun', 'Delete a finished run from adapter history', 'Deleted', {
@@ -556,12 +604,23 @@ endpoint('delete', run, 'deleteRun', 'Delete a finished run from adapter history
   description:
     'Only a finished run belonging to this client can be deleted. CLI-managed threads are unaffected.',
 })
+endpoint(
+  'get',
+  '/v1/access',
+  'getAccess',
+  'Inspect your app token and effective workspace permissions',
+  'Access',
+  {
+    description:
+      'Returns only this caller’s grants, allowed workspace roots, default workspace, effective sandbox, server limit and manual review setting. Works without a provider login and starts no worker. Use a scoped app token in Authorize.',
+  },
+)
 endpoint('get', '/health', 'health', 'Check HTTP liveness', 'Health')
 endpoint(
   'get',
   '/v1/session',
   'getSession',
-  'Check ChatGPT authentication and included usage',
+  'Check ChatGPT login, included usage and app defaults',
   'Session',
 )
 endpoint('get', '/v1/quota', 'getQuota', 'Read OpenAI Codex subscription quota', 'Quota', {
@@ -674,6 +733,24 @@ endpoint('post', '/v1/runs', 'startRun', 'Start a new Codex turn', 'Run', {
       summary: 'Time-limited run',
       value: { prompt: 'Write a one-line project summary.', executionTimeoutSeconds: 120 },
     },
+    inspectWorkspace: {
+      summary: 'Inspect the app workspace without editing',
+      value: {
+        prompt: 'List the Markdown files here and summarize their topics.',
+        sandbox: 'read-only',
+        workspace: '.',
+      },
+    },
+    writeWorkspace: {
+      summary: 'Write a file in an allowed subdirectory',
+      description:
+        'Check GET /v1/access first. Create a drafts directory inside the app root or use . for its root. Requires workspace-write at both levels.',
+      value: {
+        prompt: 'Create a new outline.md with three headings. Leave an existing file unchanged.',
+        workspace: 'drafts',
+        sandbox: 'workspace-write',
+      },
+    },
     standard: {
       summary: 'Non-interactive (default)',
       value: {
@@ -770,6 +847,7 @@ endpoint('post', '/v1/runs', 'startRun', 'Start a new Codex turn', 'Run', {
     },
   },
   description:
+    '**Workspace and sandbox**\n\nCheck `GET /v1/access` with the same token. Omit both fields for the app defaults. Set `workspace` to an existing child such as `drafts` and `sandbox` to `read-only` or `workspace-write`. For multipart put both inside `options`. Access outside the grant returns 403. A saved thread keeps its directory and can only reduce permissions. The response includes the effective settings.\n\n' +
     '**Choose a provider**\n\nNew runs default to `openai` (ChatGPT subscription). Choose `ollama` for local inference. Use `GET /v1/models?provider=ollama` for model IDs and efforts. Ollama runs disable connected app mentions and web search. Saved threads stay on their original provider.\n\n' +
     '**Ollama context window**\n\nSet `contextWindow` in tokens for this request only. Omit for the usual 65,536 tokens or the smaller model limit. Values above `maxContextWindow` and OpenAI overrides return HTTP 400. For multipart, include it in `options`.\n\n' +
     '**Attach files in one request**\n\n' +
@@ -780,8 +858,18 @@ endpoint('post', '/v1/runs', 'startRun', 'Start a new Codex turn', 'Run', {
     '2. Choose **Use an uploaded file** in Examples. Replace the sample UUID in `attachments[0].uploadId` with that `id`. Add one object per file.\n' +
     '3. Click **Execute** before `expiresAt` (default 15 minutes after upload).\n\n' +
     'Only previously uploaded files need `uploadId`. Inline text and base64 attachments omit it. For a prompt alone, omit `attachments`.\n\n' +
-    'Runs are non-interactive unless you choose manual. For a test, check that GET /v1/session shows manualRequests=true, choose Manual approval test, set waitSeconds to 30, then Execute. Copy the run id to GET /v1/runs/{id}/requests. Check the full command before responding. Choose Decline for the first test. This uses one real Codex turn. Set persist to save a thread for continuation.',
+    'Runs are non-interactive unless you choose manual. For a test, check that GET /v1/access shows manualRequests=true, choose Manual approval test, set waitSeconds to 30, then Execute. Copy the run id to GET /v1/runs/{id}/requests. Check the full command before responding. Choose Decline for the first test. This uses one real Codex turn. Set persist to save a thread for continuation.',
 })
+paths['/v1/runs'].post.responses[409] = {
+  ...response('Error'),
+  description:
+    'The workspace differs from the saved thread (WORKSPACE_CONFLICT), the turn is no longer resumable or the idempotency key conflicts with an earlier start.',
+}
+paths['/v1/runs'].post.responses[403] = {
+  ...response('Error'),
+  description:
+    'The credential lacks runs:create, the workspace is unavailable or outside the grant (WORKSPACE_DENIED), or the requested mode exceeds the permitted sandbox (SANDBOX_DENIED). Login and manual review restrictions also apply.',
+}
 paths['/v1/runs'].post.requestBody.content['multipart/form-data'] = {
   schema: object(
     {
@@ -795,7 +883,7 @@ paths['/v1/runs'].post.requestBody.content['multipart/form-data'] = {
       },
       options: {
         ...str,
-        example: '{"provider":"openai","effort":"Medium"}',
+        example: '{"provider":"openai","effort":"Medium","workspace":".","sandbox":"read-only"}',
         description:
           'JSON object containing optional Start properties except prompt, up to 1 MiB. Existing attachments count toward the combined limits.',
       },
@@ -874,9 +962,9 @@ const spec = {
   openapi: '3.1.0',
   info: {
     title: 'Steerwick',
-    version: '1.8.0',
+    version: '1.9.0',
     description:
-      'Start, monitor and steer agents from your own applications. Steerwick runs on your computer and connects to the Codex CLI with your ChatGPT plan or a local Ollama model. For trusted owner access, run `npm run --silent token` in the project and paste the local token into **Authorize**. For a quota display use `npm run --silent token create dashboard` and copy only the token field. Visit [the local dashboard](/dashboard) for monitoring. Check GET /v1/capabilities for readiness. Never paste an OpenAI key or a ChatGPT credential. Use GET /v1/providers and GET /v1/models to choose a provider and model. GET /v1/session checks the OpenAI login only.',
+      'Start, monitor and steer agents from your own applications. Steerwick runs on your computer and connects to the Codex CLI with your ChatGPT plan or a local Ollama model. Run `npm run --silent token -- create demo discovery:read,runs:create,runs:read` in a private terminal and paste the token value into **Authorize**. Use `GET /v1/access` to inspect your grants. A token defaults to read-only. For edits, set STEERWICK_SANDBOX=workspace-write at startup and issue the token with `--workspace /absolute/path --sandbox workspace-write` under an allowed server root. For a quota display use `npm run --silent token create dashboard` and copy only the token field. Visit [the local dashboard](/dashboard) for monitoring. Check GET /v1/capabilities for readiness. Never paste an OpenAI key or a ChatGPT credential. Use GET /v1/providers and GET /v1/models to choose a provider and model. GET /v1/session requires an OpenAI login.',
   },
   servers: [{ url: '/' }],
   security: [{ localToken: [] }],
@@ -886,7 +974,8 @@ const spec = {
       localToken: {
         type: 'http',
         scheme: 'bearer',
-        description: 'Local owner or scoped app token. Run npm run --silent token for the owner token.',
+        description:
+          'Paste only the app token value. Create one with npm run --silent token -- create demo discovery:read,runs:create,runs:read. Reserve the owner token for administration.',
       },
     },
     schemas,

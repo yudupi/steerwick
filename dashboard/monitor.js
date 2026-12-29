@@ -366,8 +366,8 @@ el('refresh').onclick = async () => {
 el('connect').onsubmit = async (event) => {
   event.preventDefault()
   const token = el('token').value.trim()
-  if (!/^ch_[a-f0-9-]{36}\.[a-f0-9]{64}$/.test(token))
-    return stop('Use only the ch_… token value from the app credential.')
+  if (!/^(?:sw|ch)_[a-f0-9-]{36}\.[a-f0-9]{64}$/.test(token))
+    return stop('Use only the token value from the app credential.')
   stop()
   const s = (session = { controller: new AbortController(), token, samples: [], epoch: 0 })
   el('submit').disabled = true
@@ -405,7 +405,7 @@ el('demo').onclick = () => {
     weekly: { remainingPercent: 64 + Math.floor(i / 41), resetsAt: iso(now + 3 * 86400000) },
   }))
   const activity = {
-    serverVersion: '1.8.0',
+    serverVersion: '1.9.0',
     sampledAt: iso(now),
     occupied: 2,
     capacity: 6,

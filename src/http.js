@@ -1,3 +1,4 @@
+import { scopes } from './access.js'
 import { monitor } from './monitor.js'
 import { Starts } from './idempotency.js'
 import { defaultCode } from './problem.js'
@@ -163,7 +164,7 @@ export function build({ runs, token, instance, access }) {
       const header = req.headers.authorization ?? ''
       const supplied = Buffer.from(header)
       if (expected.length === supplied.length && timingSafeEqual(expected, supplied)) {
-        req.clientId = 'owner'
+        req.principal = 'owner'
         return
       }
       const client = header.startsWith('Bearer ') && access?.authenticate(header.slice(7))
@@ -173,7 +174,7 @@ export function build({ runs, token, instance, access }) {
       }
       if (scope === 'owner' || !client.scopes.includes(scope))
         throw new Problem(403, 'This credential lacks the required scope.', 'INSUFFICIENT_SCOPE')
-      req.clientId = client.id
+      req.principal = client
       req.clientActive = () => {
         try {
           return access.isActive(client.id)
@@ -239,10 +240,23 @@ export function build({ runs, token, instance, access }) {
       return { status: 'ok' }
     },
     getMonitor: () => monitor(runs),
-    getCapabilities: () => capabilities(runs),
+    getAccess: (req) => {
+      const { workspace, sandbox, roots } = runs.policy(req.principal)
+      const owner = req.principal === 'owner'
+      return {
+        owner,
+        scopes: owner ? scopes : req.principal.scopes,
+        workspace,
+        workspaceRoots: roots,
+        sandbox,
+        serverSandbox: runs.sandbox,
+        manualRequests: runs.manualRequests,
+      }
+    },
+    getCapabilities: (req) => capabilities(runs, runs.policy(req.principal)),
     deleteQuotaHistory: () => runs.quota.history.clear(),
-    deleteRun: (req) => runs.delete(req.params.id, req.clientId, req.query.deleteLog),
-    getSession: () => runs.session(),
+    deleteRun: (req) => runs.delete(req.params.id, req.principal, req.query.deleteLog),
+    getSession: (req) => runs.session(runs.policy(req.principal)),
     getQuota: (req) => runs.quota.get(req.query.refresh),
     getQuotaHistory: (req) => runs.quota.page(req.query),
     streamQuota: (_, reply) => quotaStream(runs.quota, reply),
@@ -252,9 +266,10 @@ export function build({ runs, token, instance, access }) {
         { id: 'ollama', name: 'Ollama (local)', isDefault: false },
       ],
     }),
-    listModels: (req) => runs.models(req.query.includeHidden, req.query.provider),
-    listSkills: () => runs.skills(),
-    listIntegrations: () => runs.integrations(),
+    listModels: (req) =>
+      runs.models(req.query.includeHidden, req.query.provider, runs.policy(req.principal)),
+    listSkills: (req) => runs.skills(runs.policy(req.principal)),
+    listIntegrations: (req) => runs.integrations(runs.policy(req.principal)),
     uploadFile: async (req) => {
       if (!req.isMultipart()) throw new Problem(415, 'Use multipart/form-data.')
       let file
@@ -264,34 +279,35 @@ export function build({ runs, token, instance, access }) {
         file = { name: part.filename, bytes: await part.toBuffer() }
       }
       if (!file) throw new Problem(400, 'Missing file.')
-      return runs.uploads.forClient(req.clientId).put(file.name, file.bytes)
+      return runs.uploads.forClient(req.principal.id ?? req.principal).put(file.name, file.bytes)
     },
-    deleteUpload: (req) => runs.uploads.forClient(req.clientId).delete(req.params.id),
-    listRuns: (req) => runs.list(req.clientId),
+    deleteUpload: (req) =>
+      runs.uploads.forClient(req.principal.id ?? req.principal).delete(req.params.id),
+    listRuns: (req) => runs.list(req.principal),
     startRun: async (req, reply) => {
-      const info = await starts.create(req.body, req.clientId, req.headers['idempotency-key'])
+      const info = await starts.create(req.body, req.principal, req.headers['idempotency-key'])
       const seconds = req.query.waitSeconds
-      if (seconds) await runs.get(info.id, req.clientId).wait(seconds)
+      if (seconds) await runs.get(info.id, req.principal).wait(seconds)
       reply.code(seconds && info.finishedAt ? 200 : 202)
       return info
     },
-    listRequests: (req) => runs.get(req.params.id, req.clientId).requests.list(),
+    listRequests: (req) => runs.get(req.params.id, req.principal).requests.list(),
     respondToRequest: (req) =>
-      runs.get(req.params.id, req.clientId).requests.respond(req.params.requestId, req.body),
-    getRun: (req) => runs.get(req.params.id, req.clientId).info,
-    steerRun: (req) => runs.get(req.params.id, req.clientId).steer(req.body),
-    cancelRun: (req) => runs.get(req.params.id, req.clientId).cancel(),
+      runs.get(req.params.id, req.principal).requests.respond(req.params.requestId, req.body),
+    getRun: (req) => runs.get(req.params.id, req.principal).info,
+    steerRun: (req) => runs.get(req.params.id, req.principal).steer(req.body),
+    cancelRun: (req) => runs.get(req.params.id, req.principal).cancel(),
     listEvents: (req) => {
       const { after = 0, limit = 100 } = req.query
       const events = runs
-        .get(req.params.id, req.clientId)
+        .get(req.params.id, req.principal)
         .after(after)
         .slice(0, limit + 1)
       const hasMore = events.length > limit
       if (hasMore) events.pop()
       return { events, nextAfter: events.at(-1)?.seq ?? after, hasMore }
     },
-    streamEvents: (req, res) => stream(runs.get(req.params.id, req.clientId), req, res),
+    streamEvents: (req, res) => stream(runs.get(req.params.id, req.principal), req, res),
   }
   // Reuse the contract's paths, security, body schemas, parameters and status codes.
   for (const [path, methods] of Object.entries(spec.paths)) {

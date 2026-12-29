@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { writeFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
-import { Codex, resolveCodex } from './codex.js'
+import { resolveCodex } from './codex.js'
 import { Runs } from './runs.js'
 import { build } from './http.js'
 import { preparePaths, ensureOwner } from './paths.js'
@@ -15,6 +15,7 @@ const access = new Access(stateDir)
 const cliPath = resolveCodex()
 const runs = new Runs({
   workspace,
+  workspaceRoots: paths.workspaceRoots,
   stateDir,
   logs,
   sandbox,
@@ -23,7 +24,6 @@ const runs = new Runs({
   logDays,
   uploadSeconds,
   manualRequests: paths.manualRequests,
-  connect: (cwd, provider, model) => new Codex(cwd, provider, model, paths),
 })
 const instance = randomBytes(16).toString('hex')
 const app = build({ runs, token, instance, access })

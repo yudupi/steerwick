@@ -27,7 +27,7 @@ export class Starts {
 
   async create(body, client, key) {
     if (key === undefined) return this.runs.create(body, client)
-    const id = JSON.stringify([client, key])
+    const id = JSON.stringify([client.id ?? client, key])
     const digest = fingerprint(body)
     const now = Date.now()
     for (const [k, entry] of this.entries) {

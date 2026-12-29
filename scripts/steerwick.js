@@ -14,13 +14,13 @@ if (command === '--version' || command === '-v') {
   await import('./token.js')
 } else if (command === 'paths') {
   const { resolvePaths } = await import('../src/paths.js')
-  const { stateDir, workspace, logs } = resolvePaths()
-  console.log(JSON.stringify({ stateDir, workspace, logs }, null, 2))
+  const { stateDir, workspace, logs, sandbox, extraRoots } = resolvePaths()
+  console.log(JSON.stringify({ stateDir, workspace, logs, sandbox, extraRoots }, null, 2))
 } else {
   console.log(
     'Steerwick ' +
       pkg.version +
-      '\nUsage: steerwick up | down | doctor | paths | token [create NAME [SCOPES] | list | revoke ID] | --version',
+      '\nUsage: steerwick up | down | doctor | paths | token [--help | create NAME [SCOPES] [--workspace PATH] [--sandbox MODE] | list | revoke ID] | --version',
   )
   if (command && !['-h', '--help'].includes(command)) process.exitCode = 1
 }

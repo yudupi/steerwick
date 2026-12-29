@@ -1,6 +1,6 @@
 # Steerwick for TypeScript and JavaScript
 
-Install the local package with `npm install ../steerwick/sdk` from a sibling project, or install the `steerwick-client` tarball. The package also exports `CodexClient` and `CodexError` for existing code.
+Install the local package with `npm install ../steerwick/sdk` from a sibling project, or install the `steerwick-client` tarball.
 
 Typed ES module for a trusted local app on Node.js 22.19 or newer. The generated paths and response types come from the server's OpenAPI 3.1 contract. Set `STEERWICK_TOKEN` in your backend environment to a local app credential. For the example below, issue one in the server project with `npm run --silent token create notes discovery:read,runs:create,runs:read` and use the returned token value. Keep it out of browser code and version control. This example uses the CLI’s ChatGPT login and starts an OpenAI turn.
 
@@ -30,6 +30,35 @@ console.log(result.status, result.error ?? result.output)
 If your app has `runs:steer` or `runs:cancel`, while the turn is active call `client.steerRun(run.id, 'Focus on error handling')` or `client.cancelRun(run.id)`. Use `await client.wait(run.id, AbortSignal.timeout(120000))` to wait for a terminal state or a pending manual request. Terminal statuses are `completed`, `failed`, `cancelled`, `timed_out` and `interrupted`. Aborting observation leaves the run active.
 
 Use `listEvents(id, { after, limit })` for pages and `listRuns()` to find recent IDs. The raw OpenAPI client is available as `client.api`. Additional operations below require their own scopes. Keep one scoped credential per app and grant only the operations it needs.
+
+## App permissions and run overrides
+
+Use `getAccess()` with `discovery:read` to check the active token without contacting a provider. The SDK exports `Access`, `Sandbox`, `Start` and `Run` types. The example assumes the client above, `runs:create` and `runs:read` scopes, a local Ollama model and a `drafts` folder under the app workspace.
+
+```js
+const access = await client.getAccess()
+console.log(access.workspace, access.sandbox, access.scopes)
+
+const review = await client.run({
+  provider: 'ollama',
+  workspace: 'drafts',
+  sandbox: 'read-only',
+  prompt: 'Check the Markdown drafts for missing headings.'
+})
+console.log(review.status, review.workspace, review.sandbox)
+
+if (access.sandbox === 'workspace-write') {
+  const started = await client.startRunWithFiles({
+    provider: 'ollama',
+    workspace: 'drafts',
+    sandbox: 'workspace-write',
+    prompt: 'Create outline.md from the attachment if the file does not exist.'
+  }, [new File(['Choose a venue. Send invitations.'], 'notes.txt')])
+  console.log((await client.wait(started.id)).status)
+}
+```
+
+`run`, `startRun` and `startRunWithFiles` accept the same settings. Use an existing child directory or permitted absolute path. App tokens default to read-only. Writes require `STEERWICK_SANDBOX=workspace-write` on the server and `--sandbox workspace-write` on the token. Omit both fields to use app defaults or continue in the saved folder and mode. A continuation can reduce permissions. Inspect `SteerwickError.code` for `WORKSPACE_DENIED`, `SANDBOX_DENIED` or `WORKSPACE_CONFLICT`. See the [developer guide](../docs/developer-guide.md#configure-two-applications).
 
 ## Capabilities, deadlines and retries
 

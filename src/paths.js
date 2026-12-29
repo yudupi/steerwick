@@ -1,10 +1,12 @@
 import { randomBytes } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const projectRoot = realpathSync(fileURLToPath(new URL('../', import.meta.url)))
+import { directory, inside, sandboxes } from './workspaces.js'
+
+export const projectRoot = realpathSync(fileURLToPath(new URL('../', import.meta.url)))
 
 function integer(value, max, name, min = 1) {
   if (!/^\d+$/.test(value) || Number(value) < min || Number(value) > max)
@@ -28,13 +30,14 @@ export function resolvePaths(input = process.env, root = projectRoot, userHome =
   if (env.STEERWICK_STATE_DIR === '' || env.STEERWICK_WORKSPACE === '')
     throw Error('Empty state or workspace path.')
   const sandbox = env.STEERWICK_SANDBOX ?? 'read-only'
-  if (!['read-only', 'workspace-write'].includes(sandbox)) throw Error('Unsupported STEERWICK_SANDBOX.')
+  if (!sandboxes.includes(sandbox)) throw Error('Unsupported STEERWICK_SANDBOX.')
   return {
     root,
     stateDir,
     workspace,
     sandbox,
     manualRequests: env.STEERWICK_MANUAL_REQUESTS === '1',
+    extraRoots: env.STEERWICK_WORKSPACE_ROOTS?.split(delimiter) ?? [],
     customWorkspace: env.STEERWICK_WORKSPACE !== undefined,
     legacy: env.STEERWICK_STATE_DIR === undefined ? join(root, '.local') : null,
     logs: join(stateDir, 'logs'),
@@ -53,7 +56,7 @@ function privateEntry(path, directory) {
     (process.getuid && entry.uid !== process.getuid()) ||
     entry.mode & 0o077
   )
-    throw Error('Private state must be owner-only. Check file permissions in MIGRATION.md.')
+    throw Error('Private state must be owner-only. Check file permissions in the developer guide.')
 }
 
 export function privateDir(path) {
@@ -62,30 +65,29 @@ export function privateDir(path) {
   return realpathSync(path)
 }
 
-function inside(parent, child) {
-  const path = relative(parent, child)
-  return !isAbsolute(path) && path !== '..' && !path.startsWith('..' + sep)
-}
-
 // Compare physical paths to catch symlinks anywhere in a directory chain.
 export function preparePaths(paths = resolvePaths()) {
-  const workspace = paths.customWorkspace ? realpathSync(paths.workspace) : privateDir(paths.workspace)
-  if (!lstatSync(workspace).isDirectory()) throw Error('Expected a workspace directory.')
+  const workspace = paths.customWorkspace ? directory(paths.workspace) : privateDir(paths.workspace)
+  const workspaceRoots = [...new Set([workspace, ...(paths.extraRoots ?? []).map(directory)])]
   const stateDir = privateDir(paths.stateDir)
+  validateRoots(workspaceRoots, stateDir, paths.root)
+  return { ...paths, stateDir, workspace, workspaceRoots, logs: privateDir(join(stateDir, 'logs')) }
+}
+
+export function validateRoots(roots, stateDir, root) {
   const denied = [
     stateDir,
-    join(paths.root, '.local'),
-    join(paths.root, 'logs'),
+    join(root, '.local'),
+    join(root, 'logs'),
     resolve(process.env.CODEX_HOME ?? join(homedir(), '.codex')),
   ]
   if (
     denied.some((path) => {
       const dir = existsSync(path) ? realpathSync(path) : path
-      return inside(dir, workspace) || inside(workspace, dir)
+      return roots.some((workspace) => inside(dir, workspace) || inside(workspace, dir))
     })
   )
     throw Error('Choose a workspace separate from private state, legacy logs and Codex credentials.')
-  return { ...paths, stateDir, workspace, logs: privateDir(join(stateDir, 'logs')) }
 }
 
 function readToken(file) {

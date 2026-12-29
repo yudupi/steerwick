@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
@@ -245,4 +246,85 @@ test('legacy configuration aliases remain supported and new values take preceden
   assert.equal(paths.manualRequests, false)
   assert.equal(paths.sandbox, 'read-only')
   assert.throws(() => resolvePaths({ ...old, STEERWICK_STATE_DIR: '' }), /Empty/)
+})
+
+test('token CLI stores physical workspace grants, excludes secrets from list and rejects invalid options', (t) => {
+  const paths = fixture(t)
+  const alias = join(paths.root, 'alias')
+  symlinkSync(paths.workspace, alias)
+  const cli = (...args) =>
+    execFileSync(process.execPath, ['scripts/token.js', ...args], {
+      encoding: 'utf8',
+      stdio: 'pipe',
+      env: { ...process.env, STEERWICK_STATE_DIR: paths.stateDir },
+    })
+  const { token, ...entry } = JSON.parse(
+    cli(
+      'create',
+      'editor',
+      'discovery:read,runs:create',
+      '--workspace',
+      alias,
+      '--sandbox',
+      'workspace-write',
+    ),
+  )
+  assert.match(token, /^sw_/)
+  assert.equal(entry.workspace, paths.workspace)
+  assert.equal(entry.sandbox, 'workspace-write')
+  assert.deepEqual(JSON.parse(cli('list')), [entry])
+  const access = new Access(paths.stateDir)
+  assert.equal(access.authenticate(token).workspace, paths.workspace)
+  for (const args of [
+    ['--workspace', 'relative'],
+    ['--workspace', paths.stateDir],
+    ['--workspace', paths.root],
+    ['--sandbox', 'off'],
+    ['--sandbox', 'read-only', '--sandbox', 'workspace-write'],
+    ['--invalid'],
+  ])
+    assert.throws(() => cli('create', 'test', ...args))
+  assert.equal(access.list().length, 1)
+  cli('revoke', entry.id)
+  assert.equal(access.authenticate(token), null)
+})
+
+test('additional workspace roots are existing physical directories separate from protected state', (t) => {
+  const paths = fixture(t)
+  const extra = join(paths.root, 'second')
+  mkdirSync(extra)
+  const options = (value) =>
+    preparePaths(
+      resolvePaths(
+        {
+          STEERWICK_STATE_DIR: paths.stateDir,
+          STEERWICK_WORKSPACE: paths.workspace,
+          STEERWICK_WORKSPACE_ROOTS: value,
+        },
+        paths.root,
+      ),
+    )
+  assert.deepEqual(options(extra + ':' + paths.workspace).workspaceRoots, [paths.workspace, extra])
+  for (const path of [
+    paths.stateDir,
+    paths.logs,
+    paths.root,
+    extra + ':',
+    'relative',
+    join(extra, 'missing'),
+  ])
+    assert.throws(() => options(path))
+})
+
+test('pre-existing app credentials still validate with their original digest and scopes', (t) => {
+  const paths = fixture(t)
+  const access = new Access(paths.stateDir)
+  const { id, token } = access.create('old', ['runs:create'])
+  const original = token.replace(/^sw_/, 'ch_')
+  const file = join(paths.stateDir, 'clients', id + '.json')
+  const record = JSON.parse(readFileSync(file))
+  record.digest = createHash('sha256').update(original).digest('hex')
+  writeFileSync(file, JSON.stringify(record))
+  assert.deepEqual(access.authenticate(original), { id, scopes: ['runs:create'] })
+  assert.equal(access.authenticate(token), null)
 })

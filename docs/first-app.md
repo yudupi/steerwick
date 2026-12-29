@@ -19,6 +19,14 @@ unset app
 
 The grant can start, inspect, steer and cancel its own runs. It cannot authorize tool escalations, read quota or inspect other apps. The server also requires an explicit startup switch to enable manual approval.
 
+Check the app's effective settings before contacting either provider.
+
+```sh
+curl -fsS -H "Authorization: Bearer $STEERWICK_TOKEN" "$base/v1/access"
+```
+
+Expect `owner: false` and `sandbox: "read-only"`. See [the developer guide](developer-guide.md#configure-two-applications) to give another app a dedicated writable directory.
+
 ## 2. Choose where inference runs
 
 Leave `provider=ollama` for local inference. Change it to `provider=openai` to use your eligible ChatGPT plan through the global Codex CLI. The next step sends the attachment to the chosen provider and can consume plan usage. Discovery starts no turn.

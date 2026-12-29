@@ -1,10 +1,12 @@
+import { checkWorkspace, inside, policyFor, selectWorkspace } from './workspaces.js'
+import { projectRoot } from './paths.js'
 import { recentLimit, runSlots } from './monitor.js'
 import { RunHistory } from './run-history.js'
 import { outputValidator } from './output-schema.js'
 import { QuotaMonitor } from './quota.js'
 import { Requests, decline } from './requests.js'
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, mkdirSync } from 'node:fs'
+import { appendFileSync, mkdirSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   Codex,
@@ -66,6 +68,8 @@ class Run {
     this.info = {
       id: randomUUID(),
       threadId,
+      workspace: context.workspace,
+      sandbox: context.sandbox,
       persist,
       executionTimeoutSeconds: context.executionTimeoutSeconds,
       turnUsage: null,
@@ -288,6 +292,7 @@ class Run {
       throw new Problem(400, 'Connected app mentions are disabled for Ollama.')
     const { threadId, turnId } = this.info
     const { workspace, uploads, modalities } = this.context
+    checkWorkspace(workspace, [workspace])
     const input = await prepare(this.rpc, workspace, uploads, modalities, body)
     this.checkActive()
     if (this.info.provider === 'openai') {
@@ -298,6 +303,7 @@ class Run {
       await requireAllowance(this.rpc)
       this.checkActive()
     }
+    checkWorkspace(workspace, [workspace])
     check()
     const result = await this.rpc.call('turn/steer', {
       threadId,
@@ -368,19 +374,28 @@ export class Runs {
   closed = false
   constructor({
     workspace = process.cwd(),
-    sandbox,
+    workspaceRoots,
+    sandbox = 'read-only',
     logs,
+    stateDir = logs,
     manualRequests = false,
-    connect = (...args) => new Codex(...args),
+    connect = (cwd, provider, model, mode) =>
+      new Codex(cwd, provider, model, {
+        root: projectRoot,
+        stateDir,
+        workspace: cwd,
+        sandbox: mode,
+      }),
     localModels = ollamaModels,
     quotaIntervalMs,
-    stateDir = logs,
     uploadSeconds = 900,
     historyDays = 30,
     logDays = 0,
     maxRunSeconds = 3600,
     graceMs = 3000,
   }) {
+    workspace = realpathSync.native(workspace)
+    this.workspaceRoots = workspaceRoots ?? [workspace]
     Object.assign(this, { workspace, sandbox, logs, connect, manualRequests, localModels })
     mkdirSync(logs, { recursive: true, mode: 0o700 })
     for (const [value, name, min, max] of [
@@ -423,9 +438,14 @@ export class Runs {
       console.error('Could not prune run history or logs.')
     }
   }
+  policy(client = 'owner') {
+    return policyFor(this, client)
+  }
   async use(
     operation,
     {
+      workspace = this.workspace,
+      sandbox = this.sandbox,
       keep = false,
       quotaRead = false,
       experimental = false,
@@ -444,7 +464,8 @@ export class Runs {
         keep ? 'RUN_CAPACITY_EXCEEDED' : 'DISCOVERY_CAPACITY_EXCEEDED',
         2,
       )
-    const rpc = this.connect(this.workspace, provider, localModel)
+    checkWorkspace(workspace, this.workspaceRoots)
+    const rpc = this.connect(workspace, provider, localModel, sandbox)
     this.clients.add(rpc)
     this.pools[pool]++
     const release = () => {
@@ -474,41 +495,48 @@ export class Runs {
       }
     }
   }
-  session() {
-    return this.use(async (rpc) => ({
-      auth: 'chatgpt',
-      manualRequests: this.manualRequests,
-      cliPath: rpc.cliPath ?? 'unknown',
-      cliVersion: rpc.version ?? 'unknown',
-      ordinaryUsageAllowed: await allowance(rpc),
-      workspace: this.workspace,
-      sandbox: this.sandbox,
-    }))
+  session(policy = this.policy()) {
+    return this.use(
+      async (rpc) => ({
+        auth: 'chatgpt',
+        manualRequests: this.manualRequests,
+        cliPath: rpc.cliPath ?? 'unknown',
+        cliVersion: rpc.version ?? 'unknown',
+        ordinaryUsageAllowed: await allowance(rpc),
+        workspace: policy.workspace,
+        sandbox: policy.sandbox,
+      }),
+      policy,
+    )
   }
-  models(includeHidden = false, provider = 'openai') {
+  models(includeHidden = false, provider = 'openai', policy = this.policy()) {
     return this.use(
       async (rpc) => ({
         provider,
         cliVersion: rpc.version ?? 'unknown',
         models: provider === 'ollama' ? await this.localModels() : await catalog(rpc, includeHidden),
       }),
-      { provider },
+      { ...policy, provider },
     )
   }
-  skills() {
-    return this.use(async (rpc) => ({
-      skills: (await skills(rpc, this.workspace)).map(({ name, description, scope, pluginId }) => ({
-        name,
-        description,
-        scope,
-        pluginId: pluginId ?? null,
-      })),
-    }))
+  skills(policy = this.policy()) {
+    return this.use(
+      async (rpc) => ({
+        skills: (await skills(rpc, policy.workspace)).map(({ name, description, scope, pluginId }) => ({
+          name,
+          description,
+          scope,
+          pluginId: pluginId ?? null,
+        })),
+      }),
+      policy,
+    )
   }
-  integrations() {
-    return this.use(async (rpc) => ({ integrations: await integrations(rpc, this.workspace) }))
+  integrations(policy = this.policy()) {
+    return this.use(async (rpc) => ({ integrations: await integrations(rpc, policy.workspace) }), policy)
   }
-  async create(body, clientId = 'owner') {
+  async create(body, client = 'owner') {
+    const clientId = client.id ?? client
     const executionTimeoutSeconds = body.executionTimeoutSeconds ?? this.maxRunSeconds
     if (
       !Number.isSafeInteger(executionTimeoutSeconds) ||
@@ -529,8 +557,10 @@ export class Runs {
     // Never resume an arbitrary local CLI session. Only this service's last saved turn is eligible.
     if (body.mode === 'plan' && body.outputSchema)
       throw new Problem(400, 'Use default mode with outputSchema.')
-    const previous = body.previousRunId ? this.get(body.previousRunId, clientId) : null
+    const previous = body.previousRunId ? this.get(body.previousRunId, client) : null
     const prior = previous?.info
+    const policy = this.policy(client)
+    const { workspace, sandbox } = selectWorkspace(policy, body, prior)
     const provider = body.provider ?? prior?.provider ?? 'openai'
     if (!['openai', 'ollama'].includes(provider)) throw new Problem(400, 'Unknown provider.')
     if (prior && provider !== prior.provider)
@@ -584,20 +614,22 @@ export class Runs {
             quota: local ? null : this.quota,
             manual,
             seconds: body.requestTimeoutSeconds ?? 120,
-            workspace: this.workspace,
+            workspace,
+            sandbox,
             uploads: this.uploads.forClient(clientId),
             modalities,
           }
-          const input = await prepare(rpc, this.workspace, context.uploads, modalities, body)
+          const input = await prepare(rpc, workspace, context.uploads, modalities, body)
           const persist = !!prior || body.persist === true
           const config = {}
           if (body.webSearch) config.web_search = body.webSearch
           if (body.verbosity) config.model_verbosity = body.verbosity
+          checkWorkspace(workspace, policy.roots)
           const t = await rpc.call(prior ? 'thread/resume' : 'thread/start', {
             model: choice.model,
             modelProvider: expectedProvider,
-            cwd: this.workspace,
-            sandbox: this.sandbox,
+            cwd: workspace,
+            sandbox,
             approvalPolicy,
             ...(manual ? { approvalsReviewer: 'user' } : {}),
             config,
@@ -610,7 +642,7 @@ export class Runs {
             t.model !== choice.model ||
             t.approvalPolicy !== approvalPolicy ||
             (manual && t.approvalsReviewer !== 'user') ||
-            t.sandbox.type !== (this.sandbox === 'read-only' ? 'readOnly' : 'workspaceWrite')
+            t.sandbox.type !== (sandbox === 'read-only' ? 'readOnly' : 'workspaceWrite')
           )
             throw new Problem(503, 'Codex did not confirm the requested model, provider or permissions.')
           if (!local) {
@@ -619,6 +651,7 @@ export class Runs {
           }
           if (!local && (rpc.accountKey ?? null) !== accountKey)
             throw new Problem(403, 'Codex account changed.', 'ACCOUNT_CHANGED')
+          checkWorkspace(workspace, policy.roots)
           const run = new Run(rpc, this.logs, choice, t.thread.id, context, persist)
           await run.start(input, body)
           this.records.set(run.info.id, run)
@@ -628,30 +661,45 @@ export class Runs {
           }
           return run.info
         },
-        { keep: true, experimental: !!body.mode || manual, manual, provider, localModel },
+        {
+          workspace,
+          sandbox,
+          keep: true,
+          experimental: !!body.mode || manual,
+          manual,
+          provider,
+          localModel,
+        },
       )
     } finally {
       if (prior) this.resuming.delete(prior.threadId)
     }
   }
 
-  get(id, clientId = 'owner') {
+  get(id, client = 'owner') {
+    const clientId = client.id ?? client
     const run = this.records.get(id)
     if (run?.context.clientId === clientId) return run
     const saved = this.history.read(id, clientId)
-    if (saved) return archived(saved)
+    if (saved && this.policy(client).roots.some((root) => inside(root, saved.info.workspace)))
+      return archived(saved)
     throw new Problem(404, 'Run not found.')
   }
-  list(clientId = 'owner') {
+  list(client = 'owner') {
+    const clientId = client.id ?? client
+    const { roots } = this.policy(client)
     const latest = [...this.records.values()]
       .filter((run) => run.context.clientId === clientId)
       .map((run) => run.info)
       .reverse()
-    for (const saved of this.history.list(clientId)) if (!this.records.has(saved.id)) latest.push(saved)
+    for (const saved of this.history.list(clientId))
+      if (!this.records.has(saved.id) && roots.some((root) => inside(root, saved.workspace)))
+        latest.push(saved)
     return { runs: latest.slice(0, 100) }
   }
-  delete(id, clientId = 'owner', deleteLog = false) {
-    const { info } = this.get(id, clientId)
+  delete(id, client = 'owner', deleteLog = false) {
+    const clientId = client.id ?? client
+    const { info } = this.get(id, client)
     if (!info.finishedAt || this.resuming.has(info.threadId)) throw new Problem(409, 'Run is active.')
     this.history.delete(id, clientId, deleteLog)
     this.records.delete(id)

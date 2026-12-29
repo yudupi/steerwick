@@ -2,7 +2,7 @@ import pkg from '../package.json' with { type: 'json' }
 
 // Probe readiness through the server's existing bounded CLI pool. Never send
 // prompts or expose login metadata, paths or raw upstream error messages.
-export async function capabilities(runs) {
+export async function capabilities(runs, policy = { sandbox: runs.sandbox }) {
   let cliVersion = null
   let cliCompatible = false
   function handshake({ cliVersion: version }) {
@@ -18,7 +18,7 @@ export async function capabilities(runs) {
   }
   let openai
   try {
-    const session = await runs.session()
+    const session = await runs.session(policy)
     handshake(session)
     const allowed = session.ordinaryUsageAllowed
     openai = {
@@ -40,7 +40,7 @@ export async function capabilities(runs) {
   }
   let ollama
   try {
-    const catalog = await runs.models(false, 'ollama')
+    const catalog = await runs.models(false, 'ollama', policy)
     handshake(catalog)
     const ready = catalog.models.some((model) => model.selectable)
     ollama = {
@@ -56,6 +56,7 @@ export async function capabilities(runs) {
   if (!cliCompatible) {
     try {
       await runs.use(async (rpc) => handshake({ cliVersion: rpc.version }), {
+        ...policy,
         provider: 'ollama',
       })
     } catch {
@@ -66,7 +67,7 @@ export async function capabilities(runs) {
     serverVersion: pkg.version,
     cliVersion,
     cliCompatible,
-    sandbox: runs.sandbox,
+    sandbox: policy.sandbox,
     manualRequests: runs.manualRequests,
     maxRunSeconds: runs.maxRunSeconds,
     providers: { openai, ollama },

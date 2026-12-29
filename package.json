@@ -1,6 +1,6 @@
 {
   "name": "steerwick",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -44,7 +44,7 @@
     "typescript": "^5.9.3"
   },
   "license": "MIT",
-  "description": "A local REST API for steering agents from your own apps with the Codex CLI and Ollama",
+  "description": "Local AI Agent Platform for building personal apps, assistants and automations with Codex and Ollama",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/yudupi/steerwick.git"

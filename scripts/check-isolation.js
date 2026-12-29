@@ -5,17 +5,32 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { codexEnvironment, permissionProfile, resolveCodex } from '../src/codex.js'
 
+import { policyFor, selectWorkspace } from '../src/workspaces.js'
+
 const cli = resolveCodex()
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'steerwick-isolation-')))
 try {
   const stateDir = join(root, 'state')
-  const workspace = join(root, 'workspace')
+  const primary = join(root, 'workspace')
+  const reports = join(root, 'reports')
+  const drafts = join(reports, 'drafts')
+  const research = join(root, 'research')
   process.env.CODEX_HOME = join(root, 'codex')
   const secrets = [stateDir, join(root, '.local'), join(root, 'logs'), process.env.CODEX_HOME]
-  for (const dir of [workspace, ...secrets]) mkdirSync(dir, { mode: 0o700 })
+  for (const dir of [primary, reports, drafts, research, ...secrets]) mkdirSync(dir, { mode: 0o700 })
+  const server = {
+    workspace: primary,
+    workspaceRoots: [primary, reports, research],
+    sandbox: 'workspace-write',
+  }
+  const policy = policyFor(server, { workspace: reports, sandbox: 'workspace-write' })
+  const workspace = drafts
+  writeFileSync(join(research, 'note'), 'sibling')
+  writeFileSync(join(reports, 'note'), 'parent')
   writeFileSync(join(workspace, 'note'), 'note')
   const paths = secrets.map((dir, i) => join(dir, i === 3 ? 'auth.json' : 'synthetic'))
   for (const path of paths) writeFileSync(path, '{}', { mode: 0o600 })
+  paths.push(join(research, 'note'), join(reports, 'note'))
   const script = `
     test "$(cat note)" = note || exit 10
     if (echo allowed > output) 2>/dev/null; then
@@ -30,7 +45,9 @@ try {
     done
   `
   for (const sandbox of ['read-only', 'workspace-write']) {
-    const { id, args } = permissionProfile({ workspace, stateDir, root, sandbox })
+    const selected = selectWorkspace(policy, { workspace: 'drafts', sandbox })
+    if (selected.workspace !== drafts || selected.sandbox !== sandbox) throw Error('Invalid run policy.')
+    const { id, args } = permissionProfile({ ...selected, stateDir, root })
     const result = spawnSync(
       cli,
       [
@@ -66,7 +83,9 @@ try {
           '). Verify your installed CLI and policy.',
       )
     }
-    console.log('Verified ' + sandbox + ' workspace access and synthetic state exclusions.')
+    console.log(
+      'Verified ' + sandbox + ' workspace access, sibling, parent and private state exclusions.',
+    )
   }
 } finally {
   rmSync(root, { recursive: true, force: true })

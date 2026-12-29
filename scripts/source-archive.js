@@ -16,7 +16,7 @@ const files = [
   'SECURITY.md',
   'CONTRIBUTING.md',
   'CHANGELOG.md',
-  'MIGRATION.md',
+  'docs/developer-guide.md',
   'docs/first-app.md',
   'docs/architecture.md',
   'dashboard/index.html',
@@ -54,6 +54,7 @@ const files = [
     'run-history',
     'runs',
     'server',
+    'workspaces',
   ].map((name) => 'src/' + name + '.js'),
   ...[
     'check-isolation',
@@ -93,7 +94,7 @@ const files = [
 export function check(path, bytes) {
   const text = Buffer.from(bytes).toString('utf8')
   const privateData =
-    /(?:\/(?:Users|home)\/[^/\s]+\/|ch_[a-f\d-]{36}\.[a-f\d]{64}|\bsk-[\w-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|\bBearer\s+[a-zA-Z0-9._-]{32,}|\b[a-f0-9]{64}\b|SQLite format [3]|\x00)/
+    /(?:\/(?:Users|home)\/[^/\s]+\/|(?:sw|ch)_[a-f\d-]{36}\.[a-f\d]{64}|\bsk-[\w-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|\bBearer\s+[a-zA-Z0-9._-]{32,}|\b[a-f0-9]{64}\b|SQLite format [3]|\x00)/
   assert.ok(!privateData.test(text), 'Review possible private content in ' + path)
 }
 const data = {}

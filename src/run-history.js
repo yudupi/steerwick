@@ -1,4 +1,4 @@
-import { closeSync, mkdirSync, openSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { realpathSync, closeSync, mkdirSync, openSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { Problem } from './problem.js'
@@ -11,6 +11,8 @@ function metadata(run) {
   const fields = [
     'id',
     'threadId',
+    'workspace',
+    'sandbox',
     'turnId',
     'provider',
     'model',
@@ -30,7 +32,7 @@ function metadata(run) {
 
 export class RunHistory {
   constructor({ stateDir, logs, workspace, historyDays, logDays }) {
-    this.workspace = workspace
+    this.workspace = realpathSync.native(workspace)
     this.logs = logs
     this.historyDays = historyDays
     this.logDays = logDays
@@ -85,7 +87,16 @@ export class RunHistory {
   }
 
   restore(data) {
-    return { turnId: '', ...JSON.parse(data), restored: true, pendingRequests: 0 }
+    // The SQL workspace column scopes records to the server that created them.
+    // Older records have no per-turn mode. Resume those conservatively.
+    return {
+      turnId: '',
+      workspace: this.workspace,
+      sandbox: 'read-only',
+      ...JSON.parse(data),
+      restored: true,
+      pendingRequests: 0,
+    }
   }
 
   list(client) {

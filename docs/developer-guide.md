@@ -1,0 +1,336 @@
+# Build personal apps with Steerwick’s Local AI Agent Platform
+
+[Overview](../README.md) · [First app with curl](first-app.md) · [Python](../python/README.md) · [TypeScript](../sdk/README.md) · [OpenAPI](../openapi.json) · [Security](../SECURITY.md)
+
+Build your own AI experiences. Stay in control.
+
+Use one Steerwick installation to power a desktop app, a script or the backend of a local web app. You build the interface and decide what the user can ask for. Steerwick manages the agent runs, file permissions, progress events and requests for human review. The official Codex CLI handles the agent runtime and your ChatGPT login.
+
+This guide builds toward two apps on the same Mac. A **report writer** can create drafts. A **research assistant** can inspect notes in a separate directory. Both can use OpenAI through an eligible ChatGPT plan or an installed Ollama model. Choose a provider per run based on where you want the model to process your files.
+
+| If you are building… | Start with… | Then add… |
+| --- | --- | --- |
+| A desktop utility or automation | [Python SDK](#desktop-app-or-script) | A dedicated workspace and a progress view |
+| A local web app | [TypeScript SDK on the backend](#local-web-app) | Live steering, cancellation or a review screen |
+| An app in another language | [REST walkthrough](first-app.md) and [OpenAPI](../openapi.json) | A client for the event stream |
+| A menu bar widget | [Monitoring grants](#choose-grants) | [Activity and quota displays](../README.md#local-monitoring-dashboard) |
+
+Use [Swagger UI](#test-in-swagger) to try a request before writing client code. See the [architecture diagram](architecture.md#platform-boundaries) for the boundary between your app, Steerwick, Codex and the provider.
+
+## In this guide
+
+1. [Install and start](#install-and-start)
+2. [Configure the server](#configure-the-server)
+3. [Create and manage tokens](#create-and-manage-tokens)
+4. [Choose grants](#choose-grants)
+5. [Configure two applications](#configure-two-applications)
+6. [Choose a workspace and sandbox for a run](#choose-a-workspace-and-sandbox-for-a-run)
+7. [Build a client](#build-a-client)
+8. [Test in Swagger](#test-in-swagger)
+9. [Handle permissions and failures](#handle-permissions-and-failures)
+
+## Install and start
+
+Use an ordinary macOS Terminal, Node.js 22.19 or later, npm and a global npm installation of Codex. Run the following from the checkout. Skip the global install if already installed.
+
+```sh
+npm install --global @openai/codex
+codex --version
+npm ci --ignore-scripts
+npm run generate
+npm run check:isolation
+```
+
+Confirm both synthetic checks pass before using real documents. For OpenAI, check `codex login status` and sign in with ChatGPT using `codex login` if needed. For Ollama, start it locally and check `ollama list` for an installed model that supports tools and completion. Only your chosen provider needs to be ready.
+
+```sh
+npm run up
+curl -fsS http://127.0.0.1:8787/health
+npm run doctor
+```
+
+The default server permits read-only runs in `~/.steerwick/workspace`. Health returns `{"status":"ok"}`. Doctor probes both providers and may contact OpenAI. To avoid remote discovery use `GET /v1/access` and `GET /v1/models?provider=ollama`. None of these checks submits a model prompt.
+
+| Command | When to use it |
+| --- | --- |
+| `npm run up` | Start the background process. An existing process keeps its current settings. |
+| `npm start` | Run in the foreground and watch diagnostics. Use Ctrl+C to stop. |
+| `npm run down` | Stop the matching process. Wait for work to finish first. |
+| `npm run --silent steerwick -- paths` | Inspect paths and settings resolved from the current shell. For the running process check `GET /v1/access`. |
+| `npm run --silent steerwick -- --version` | Check the checkout version. Compare it with `serverVersion` in `GET /v1/capabilities`. |
+| `npm run check:models` | Compare OpenAI model discovery to the global CLI. |
+| `npm run smoke` or `npm run check:tools` | Optional live OpenAI checks. Each uses plan allowance. |
+
+## Configure the server
+
+These are environment variables. Set them in your shell or launcher. A one-command assignment applies to that invocation. Repeat it on the next start or keep your non-secret settings in a private startup script outside agent workspaces. Steerwick does not automatically read a `.env` file.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PORT` | `8787` | IPv4 loopback port, 1–65535. Use the same port for start, stop, diagnostics and your SDK base URL. |
+| `STEERWICK_STATE_DIR` | `~/.steerwick/state` | Owner-only storage for tokens, logs, PID markers and databases. Use the same setting in token and service commands. Changing it selects a different credential store. |
+| `STEERWICK_WORKSPACE` | `~/.steerwick/workspace` | Primary workspace for the owner and apps without a pinned folder. Steerwick creates the default. A custom directory must exist. |
+| `STEERWICK_WORKSPACE_ROOTS` | Unset | Additional existing absolute directory trees separated by `:` on macOS. The primary directory stays allowed. |
+| `STEERWICK_SANDBOX` | `read-only` | Server limit and owner default. The other supported value is `workspace-write`. |
+| `STEERWICK_MANUAL_REQUESTS` | Off | `1` enables review for runs that request `interaction: "manual"`. Other runs stay non-interactive. |
+| `STEERWICK_MAX_RUN_SECONDS` | `3600` | Execution limit and default in seconds, 1–86400. Each run may request a shorter deadline. |
+| `STEERWICK_UPLOAD_SECONDS` | `900` | In-memory reusable upload lifetime, 1–86400 seconds. |
+| `STEERWICK_HISTORY_DAYS` | `30` | Saved run metadata retention, 1–3650 days. |
+| `STEERWICK_LOG_DAYS` | `0` | Zero disables automatic run log deletion. Use 1–3650 days to prune. |
+| `STEERWICK_TOKEN` | App supplies it | Local bearer credential for client code and bundled scripts. Pass it to an SDK constructor. This variable does not configure server authentication. |
+| `CODEX_HOME` | CLI default, usually `~/.codex` | Optional CLI-managed configuration and credentials directory. Keep it outside all workspace roots. |
+
+For a custom port, use `PORT=8790 npm run up` and `PORT=8790 npm run down`. Client URLs then start with `http://127.0.0.1:8790`. Keep the listener private. Do not expose it via tunnels or shared proxies.
+
+## Create and manage tokens
+
+Three credentials have different jobs.
+
+- **Codex login** belongs to the CLI. Your app never needs to extract a ChatGPT token. OpenAI runs use the signed-in account's eligible plan allowance. Ollama runs use the local model.
+- **Steerwick owner token** is available with `npm run --silent token`. This prints a secret. Reserve it for local administration. It can use all server roots, run with the server's maximum sandbox and clear quota history. Owner runs and uploads have their own identity.
+- **App token** is a revocable bearer credential with its own ID, scopes and optional folder and mode. Create a separate one for every application. Anyone with the value can exercise its grants.
+
+```sh
+npm run --silent token -- --help
+npm run --silent token -- create usage
+npm run --silent token -- create notes discovery:read,runs:create,runs:read
+npm run --silent token -- list
+npm run --silent token -- revoke REPLACE_WITH_CLIENT_ID
+```
+
+The `--` after `token` passes subsequent arguments to Steerwick. Keep it when specifying `--workspace` so npm does not interpret that option itself. Use a single comma-separated scope argument without spaces. Omitting scopes grants only `quota:read`. A list you provide replaces that default.
+
+Creation prints a JSON object. Newly issued app tokens begin with `sw_`. Send the whole value in the `Authorization: Bearer <token>` header. Save its `token` field once in a local secret store such as macOS Keychain. The `id` is for revocation. The `name` is a label and may repeat. Listing shows grants and IDs without secrets. The server stores a digest for each app credential. Reissuing a token creates a new identity that cannot continue another token's conversation. Finish or cancel work and remove unwanted records before revoking. Revocation stops future access and closes streams. Already started work can continue.
+
+For a temporary development shell, capture the credential directly without printing it. Run this from the checkout.
+
+```sh
+export STEERWICK_TOKEN="$(npm run --silent token -- create notes \
+  discovery:read,runs:create,runs:read,runs:cancel |
+  node -p "JSON.parse(require('node:fs').readFileSync(0,'utf8')).token")"
+```
+
+Use `unset STEERWICK_TOKEN` when finished. Avoid putting secrets in command history, screenshots, prompts, git, browser bundles, URLs or logs.
+
+## Choose grants
+
+A scope allows an API operation. A workspace limits which files the worker can use. The sandbox controls whether the worker can edit them. For example, `runs:read` allows polling an existing run. It grants no ability to start an agent to read a file.
+
+| Grant | What it permits | When to add it |
+| --- | --- | --- |
+| `discovery:read` | Inspect own access, capabilities, session, providers, models, skills and integrations | App setup, provider picker, policy checks |
+| `runs:create` | POST a new turn or continue a saved one, including direct attachments and multipart files | Any app that asks an agent to work. Can invoke tools and consume plan usage. |
+| `runs:read` | List own runs, fetch status and results, poll or stream events | Progress view, SDK wait helpers and result retrieval |
+| `runs:steer` | Send input to an active turn owned by this credential | A follow-up box while work is running |
+| `runs:cancel` | Interrupt an active turn owned by this credential | Stop button |
+| `runs:delete` | Remove a finished local record and optionally its activity log | History controls |
+| `uploads:write` | Create or clear reusable upload IDs | Reusing files across calls. Direct multipart submission needs only `runs:create`. |
+| `requests:read` | Inspect pending questions, command details and proposed changes | Trusted review UI |
+| `requests:respond` | Answer, approve or decline a pending request | Trusted human review only. Approval can allow actions beyond the ordinary sandbox. |
+| `quota:read` | Read and refresh OpenAI quota, history and stream for the current account | Subscription gauge. This is the default when no list is supplied. |
+| `monitor:read` | See aggregate activity across clients in this server process | Local status bar or dashboard. Excludes prompts, answers and run IDs. |
+
+`GET /health` is public on loopback. `DELETE /v1/quota/history` requires the owner. There is no grant named `owner` for apps. Each protected operation in [OpenAPI](../openapi.json) records its required grant under `x-required-scope`. Scopes do not imply one another. For example, a client can start work without being able to retrieve its eventual answer.
+
+### Common combinations
+
+| Application | Scope list |
+| --- | --- |
+| Local dashboard with both panels | `quota:read,monitor:read` |
+| Basic request and result | `runs:create,runs:read` |
+| Assistant with model selection, progress, steering and stop | `discovery:read,runs:create,runs:read,runs:steer,runs:cancel` |
+| Human review client | `discovery:read,runs:create,runs:read,runs:cancel,requests:read,requests:respond` |
+
+## Configure two applications
+
+Keep the primary workspace small and separate. Add two sibling folders so neither app can reach the other's files through a parent grant. Avoid using your home directory or a broad documents folder as an allowed root. Keep private state, Codex configuration, service code and logs outside the directories given to agents.
+
+```sh
+reports="$HOME/Documents/SteerwickApps/Reports"
+research="$HOME/Documents/SteerwickApps/Research"
+mkdir -p "$reports/drafts" "$research"
+
+# After active runs finish
+npm run down
+STEERWICK_WORKSPACE_ROOTS="$reports:$research" \
+STEERWICK_SANDBOX=workspace-write \
+npm run up
+
+npm run --silent token -- create reporter discovery:read,runs:create,runs:read \
+  --workspace "$reports" --sandbox workspace-write
+
+npm run --silent token -- create researcher discovery:read,runs:create,runs:read \
+  --workspace "$research" --sandbox read-only
+```
+
+The token command checks the folder locally and records its physical path. The running server checks its own allowed roots on use. Creating a token cannot add a new server root. When the server already allows the folder you can issue or revoke credentials without restarting.
+
+Set `STEERWICK_TOKEN` in your local app's environment to the reporter's token value. To inspect the effective configuration without a model call, use the same app credential that will start the run.
+
+```sh
+curl -fsS -H "Authorization: Bearer $STEERWICK_TOKEN" \
+  http://127.0.0.1:8787/v1/access
+```
+
+Example output with a shortened illustrative absolute path follows.
+
+```json
+{
+  "owner": false,
+  "scopes": ["discovery:read", "runs:create", "runs:read"],
+  "workspace": "/projects/Reports",
+  "workspaceRoots": ["/projects/Reports"],
+  "sandbox": "workspace-write",
+  "serverSandbox": "workspace-write",
+  "manualRequests": false
+}
+```
+
+Compare this with the researcher token. Its `workspaceRoots` contains only its research directory and `sandbox` is `read-only`. No OpenAI login or running Ollama process is needed for this check.
+
+## Choose a workspace and sandbox for a run
+
+| Setting | `read-only` | `workspace-write` |
+| --- | --- | --- |
+| Read ordinary workspace files | Yes | Yes |
+| Create, change or delete ordinary workspace files | No | Yes, subject to OS and CLI restrictions |
+| Select an unrelated directory in the request | No | No |
+| Direct network access by sandboxed commands | Disabled | Disabled |
+
+There is no unrestricted mode. These settings govern Codex's local command sandbox. Connected tools, a separately approved action or another local process may have wider access. Steerwick and your apps share one OS account. Only run trusted apps and review project configuration, hooks and tools before authorizing a directory.
+
+| Server maximum | Token setting | New run without `sandbox` | Request for `workspace-write` |
+| --- | --- | --- | --- |
+| `read-only` | Any | `read-only` | 403 |
+| `workspace-write` | Omitted or `read-only` | `read-only` | 403 |
+| `workspace-write` | `workspace-write` | `workspace-write` | Allowed |
+
+- Omitting `--workspace` gives an app the primary workspace tree. Extra roots require an explicit grant. A parent grant includes descendants. Avoid overlapping trees if you want separation.
+- For a new run, omit `workspace` or use `"."` to select the app root. Use `"drafts"` or an existing absolute path inside the grant for a narrower run. Directories must exist. Shell expansion, parent segments, unavailable folders and symlink escapes are rejected. Use the canonical path returned by `GET /v1/access`.
+- Omit `sandbox` to inherit the effective mode. Set `"read-only"` for a review pass even with a writer token. The response includes the actual `workspace` and `sandbox`.
+- A saved conversation stays with the same client, server primary workspace, physical run directory, provider and applicable login. Omit both fields on continuation. A saved turn may reduce access to read-only. A later continuation cannot raise it again. Start a new thread for a different directory or after reducing access if you need writes again.
+- Simultaneous runs can use different settings. Coordinate edits if you grant access to the same files. Steering changes instructions within a turn and cannot change its permissions.
+
+### JSON and multipart examples
+
+The following calls use Ollama. Change the provider to `openai` to use eligible ChatGPT plan allowance. A real run can modify files in the selected directory.
+
+```sh
+base=http://127.0.0.1:8787
+curl -fsS "$base/v1/runs?waitSeconds=30" \
+  -H "Authorization: Bearer $STEERWICK_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"provider":"ollama","workspace":"drafts","sandbox":"workspace-write","prompt":"Create a new outline.md with three headings. Leave an existing file unchanged."}'
+```
+
+For an attachment, keep the prompt separate and put settings in the JSON `options` field.
+
+```sh
+curl -fsS "$base/v1/runs?waitSeconds=30" \
+  -H "Authorization: Bearer $STEERWICK_TOKEN" \
+  -F 'prompt=Compare the attached notes with outline.md. Report missing topics.' \
+  -F 'files=@examples/notes/sample.md' \
+  -F 'options={"provider":"ollama","workspace":"drafts","sandbox":"read-only"}'
+```
+
+HTTP 202 means work is still pending. Save the ID and poll `GET /v1/runs/{id}` or stream `GET /v1/runs/{id}/stream`. For HTTP 200, inspect `status` to distinguish completion from failure, cancellation or timeout. Check the actual file before treating an edit as successful.
+
+## Build a client
+
+### Desktop app or script
+
+Install the Python SDK in your app’s virtual environment with `python3 -m pip install /path/to/steerwick/python`. The following example uses the reporter token and folders above. It requests a read-only review. Change `provider` only if you intend to send the selected content to OpenAI.
+
+```python
+import os
+from steerwick import SteerwickClient
+
+client = SteerwickClient(os.environ["STEERWICK_TOKEN"])
+access = client.get_access()
+if not {"runs:create", "runs:read"}.issubset(access["scopes"]):
+    raise RuntimeError("This app needs permission to start and read runs")
+
+run = client.run({
+    "provider": "ollama",
+    "workspace": "drafts",
+    "sandbox": "read-only",
+    "prompt": "Summarize the Markdown drafts and flag missing information.",
+    "executionTimeoutSeconds": 180,
+})
+print(run["status"], run["workspace"], run["sandbox"])
+print(run.get("output") or run.get("error"))
+```
+
+For a desktop UI, submit on a background thread and retain the run ID. Stream events into the view and keep cancellation separate from closing the window. See [Python streaming](../python/README.md) and the [notes app](../examples/notes/README.md).
+
+### Local web app
+
+Install `steerwick-client` in your Node backend with `npm install /path/to/steerwick/sdk`. Keep the browser on your application's origin. Let your backend authenticate the local user, check the request origin and translate a specific UI action into a bounded task. Keep the API credential and workspace selection on the backend. Do not expose a generic proxy.
+
+```text
+Browser → Your local backend → Steerwick on loopback → Codex CLI → Selected provider
+```
+
+For example, a **Draft report** button can call this server-side function. It uses the same reporter token, grabs the effective grants before starting, and returns a run ID that your backend can associate with the current user action.
+
+```js
+import { SteerwickClient } from 'steerwick-client'
+
+const client = new SteerwickClient({ token: process.env.STEERWICK_TOKEN })
+
+export async function draftReport(actionId) {
+  const access = await client.getAccess()
+  if (access.sandbox !== 'workspace-write') {
+    throw new Error('The reporter needs a writable workspace')
+  }
+
+  const run = await client.startRun({
+    provider: 'ollama',
+    workspace: 'drafts',
+    sandbox: 'workspace-write',
+    prompt: 'Create a Markdown report from the notes in this directory. Keep existing files intact.',
+    executionTimeoutSeconds: 180
+  }, {}, { idempotencyKey: actionId })
+
+  return { id: run.id, status: run.status }
+}
+```
+
+Generate one UUID per intentional button press and reuse it only for retries of that same input. Poll `client.getRun(id)` or forward selected fields from `client.streamEvents(id)`. Escape model output before rendering it. A user can stop watching without cancelling work. To stop execution call `client.cancelRun(id)` with `runs:cancel` and wait for a terminal status.
+
+### Select models and follow up
+
+1. Use `GET /v1/models?provider=ollama` or `GET /v1/models?provider=openai`. Pick a selectable ID and one of its advertised effort labels. Omit `model` and `effort` to use provider defaults. Ollama accepts `contextWindow` in tokens within the model’s advertised maximum.
+2. Discover skills and integrations for the credential's default workspace using `GET /v1/skills` and `GET /v1/integrations`. A run resolves requested skills and mentions in its selected directory. Ollama disables connected app mentions and web search.
+3. For an active turn, use `POST /v1/runs/{id}/steer` with `{"message":"Focus on the next deadline."}`. For follow-ups after completion, start with `persist: true`. Use the latest finished ID in `{"previousRunId":"REPLACE_WITH_RUN_ID","prompt":"Summarize the changes."}`. A persisted conversation can retain sensitive content in Codex.
+4. A failed network request can still have started work. Use [retry keys and deadlines](../README.md#reliable-starts-and-time-limits) and inspect recent runs after a restart.
+
+## Test in Swagger
+
+1. Start the two-app configuration above. Open [Swagger UI](http://127.0.0.1:8787/docs), choose **Authorize** and paste only the reporter’s `token` value. Swagger adds the Bearer prefix.
+2. Execute [GET /v1/access](http://127.0.0.1:8787/docs#/Discovery/getAccess). Verify the folder and mode. This starts no worker.
+3. Open [POST /v1/runs](http://127.0.0.1:8787/docs#/Runs/startRun). Select **Write a file in an allowed subdirectory**. The sample assumes `drafts` exists. Select a provider by adding `"provider": "ollama"` for local inference or leave the OpenAI default to use your plan. Set `waitSeconds` to 30 and execute once.
+4. Inspect `workspace`, `sandbox` and `status`. Poll `GET /v1/runs/{id}` if needed. Check the file on disk after completion.
+5. Log out of Swagger authorization and authorize with the researcher token. In a fresh request use `{"prompt":"Check write access","workspace":".","sandbox":"workspace-write"}`. Expect HTTP 403 with `SANDBOX_DENIED` before any model call. Use **Inspect the app workspace without editing** to try an allowed read.
+6. To submit a file, choose `multipart/form-data`, add a file, enter a prompt and put `{"workspace":".","sandbox":"read-only","provider":"ollama"}` in `options`. Direct attachments require no upload ID.
+
+## Handle permissions and failures
+
+Manual review requires three separate choices. Start the service with `STEERWICK_MANUAL_REQUESTS=1` alongside your existing workspace settings. Grant a trusted app `requests:read,requests:respond` in addition to its run scopes. Send `"interaction":"manual"` for that run. Unanswered requests expire and are declined. Use the [manual review walkthrough](../README.md#manual-review-and-questions) for decisions and timeout behavior.
+
+An approval may authorize a command or tool beyond the normal sandbox. Never approve automatically. API policy denials happen before a turn starts and cannot be overridden with an approval or steering message.
+
+| Symptom | What to check |
+| --- | --- |
+| 400 invalid input | Use `read-only` or `workspace-write`. Use a real path or relative subfolder without `..`, `~` or shell variables. |
+| 401 | Verify the server version, private state directory, token value and revocation status. |
+| 403 `INSUFFICIENT_SCOPE` | Check `token list` against the route grant. Reading `/v1/access` itself needs `discovery:read`. |
+| 403 `WORKSPACE_DENIED` | Check that the directory exists inside both grants, resolves inside the allowed tree and has not been replaced with a link. Check the server’s startup environment. |
+| 403 `SANDBOX_DENIED` | Check the server maximum, app grant and saved thread mode. A read-only conversation cannot regain write access. |
+| 404 on a saved run | Check the original app credential, server primary workspace, persistence and retention. |
+| 409 `WORKSPACE_CONFLICT` | Omit `workspace` to resume in the original folder or start a new thread. |
+| 429 | Check available run slots or included usage. Respect `Retry-After` when present. |
+| Private state permission error | Check ownership and permissions. State folders and sensitive files must be private to the current OS user. Inspect the affected path before making changes. |
+| CLI sandbox failure | Run `npm run check:isolation` from an ordinary macOS Terminal. Verify both modes before starting the service there. |
+
+[Architecture](architecture.md) explains which information crosses provider boundaries. [Data and retention](../README.md#data-and-retention) describes the local databases, logs and limits.

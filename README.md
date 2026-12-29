@@ -2,19 +2,41 @@
 
 # Steerwick
 
-**Your agents. Your apps. Your control.**
+**Build your own AI experiences. Stay in control.**
 
-[![CI](https://github.com/yudupi/steerwick/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yudupi/steerwick/actions/workflows/ci.yml) · **v1.8.0** · macOS preview · [MIT license](LICENSE) · [OpenAPI 3.1](openapi.json)
+Steerwick is an open-source **Local AI Agent Platform** for building personal desktop apps, local web apps, assistants and automations on your own computer.
 
-Steerwick gives your desktop apps, scripts and local web apps a REST API for running AI agents. Start a task with files, stream the answer, change direction mid-run and review a command before it executes. Use the **Python or TypeScript SDK**, or try the API in **Swagger UI**.
+[![CI](https://github.com/yudupi/steerwick/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yudupi/steerwick/actions/workflows/ci.yml) · **v1.9.0** · macOS preview · [MIT license](LICENSE) · [OpenAPI 3.1](openapi.json)
 
-Choose **OpenAI through the official Codex CLI** with your own eligible ChatGPT plan, or run a **local model with Ollama**. The server runs on your computer. OpenAI inference sends your input to OpenAI.
+Connect your app through the **Python SDK**, **TypeScript SDK** or **REST API**. Steerwick manages each agent run, from checking file permissions to streaming progress and handling approval requests. You decide what the app does, which files it can work with and when to involve a human.
 
-[Quickstart](#quickstart) · [First app](docs/first-app.md) · [Architecture](docs/architecture.md) · [API reference](#api) · [Python](python/README.md) · [TypeScript](sdk/README.md) · [Dashboard](#local-monitoring-dashboard) · [Security](SECURITY.md)
+Choose **OpenAI** through the official Codex CLI and your eligible ChatGPT plan, or use **Ollama** for local model inference. One installation can serve several personal apps, each with its own token, workspace and permissions.
 
-**For one person on one computer.** Steerwick listens on loopback. Give access only to trusted local apps. Keep your server, account and credentials private.
+[Quickstart](#quickstart) · [Developer guide](docs/developer-guide.md) · [Architecture](docs/architecture.md) · [First app](docs/first-app.md) · [API reference](#api) · [Python](python/README.md) · [TypeScript](sdk/README.md) · [Dashboard](#local-monitoring-dashboard)
 
-> **Upgrading from Codex Headless?** Steerwick reuses your existing private state, tokens, workspace and usage history. See the [upgrade guide](MIGRATION.md) before changing any paths.
+## Why use Steerwick?
+
+Imagine a **Draft report** button in your desktop app. You select two documents, watch a draft take shape and ask the agent to focus on a new deadline while it works. The app can save the result in its drafts folder. On the same computer, a research assistant can read your notes and a menu bar widget can display usage without access to either app's runs.
+
+| What you control | What Steerwick handles |
+| --- | --- |
+| **Your app experience** | Try a request in Swagger UI, then use the same settings from an SDK or any HTTP client. |
+| **Models and context** | Discover available models and reasoning levels. Attach documents, select skills and continue saved conversations. |
+| **File access** | Give each app a revocable token and a directory. Allow edits only where needed and narrow access for a single run. |
+| **Human review** | Follow live events, steer or cancel active work, and optionally review proposed actions and answer questions. |
+| **Reliability and usage** | Set deadlines, retry a submission with the same key, and monitor activity, token counts and subscription quota. |
+
+**Designed for one person on one computer.** The server listens on loopback. Keep tokens in trusted local code, including the backend of a web app. OpenAI runs send relevant context to OpenAI and use your plan allowance. Ollama runs inference locally. Connected tools may contact other services.
+
+## Find your starting point
+
+| Goal | Start here |
+| --- | --- |
+| Install and test a model | [Quickstart](#quickstart) · [Provider choices](#choose-a-provider) · [Troubleshooting](#troubleshooting-on-macos) |
+| Build a personal application | [First app with curl](docs/first-app.md) · [Python](#python-sdk) · [Node.js](#typescript-and-javascript-sdk) · [Local web app](docs/developer-guide.md#local-web-app) |
+| Set permissions | [Token grants](docs/developer-guide.md#choose-grants) · [Two-app setup](docs/developer-guide.md#configure-two-applications) · [Environment variables](docs/developer-guide.md#configure-the-server) |
+| Control a run | [Attachments, skills and settings](#files-skills-and-run-options) · [Approvals](#manual-review-and-questions) · [Timeouts](#reliable-starts-and-time-limits) |
+| Operate the service | [Architecture](docs/architecture.md) · [Privacy](SECURITY.md) · [Quota](#display-openai-subscription-quota) · [Retention](#data-and-retention) |
 
 ## What you can build
 
@@ -27,22 +49,28 @@ Choose **OpenAI through the official Codex CLI** with your own eligible ChatGPT 
 
 ## How it works
 
-Imagine a notes app with a **Summarize selected files** button. Your app sends the notes and shows progress. While the agent works, you can ask it to focus on deadlines. If it asks to write a file, your app can present the action for review. By default, interactive requests are declined.
+Your app owns the interface and workflow. Steerwick checks the app's grants, manages the run and relays events and decisions. The official Codex CLI runs the agent and connects it to the selected model.
 
 ```mermaid
-flowchart LR
-  subgraph Local["Your computer"]
-    Apps["Personal app or script"] -->|REST or SDK| SW["Steerwick"]
-    UI["Swagger UI and dashboard"] -->|Loopback| SW
-    SW -->|JSON-RPC| CLI["Codex CLI"]
-    SW --> State[("Private state")]
-    CLI --> OL["Ollama"]
+flowchart TB
+  Apps["Desktop apps · Local web backends · Scripts"]
+  subgraph Platform["Steerwick · Local AI Agent Platform"]
+    API["REST API · Python SDK · TypeScript SDK"]
+    Policy["App tokens · Workspace · Sandbox"]
+    Runs["Run management · Steering · Human review"]
+    Observe["Live events · Dashboard · Usage history"]
+    API --> Policy --> Runs
+    Runs --> Observe
   end
-  CLI -->|OpenAI provider| OA["OpenAI"]
-  style SW fill:#0b213c,color:#52ead8,stroke:#00867a
+  Apps -->|Loopback| API
+  Runs <-->|JSON-RPC over stdio| CLI["Codex CLI · Agent runtime"]
+  CLI -->|Local inference| Ollama["Ollama on your computer"]
+  CLI -->|Remote inference| OpenAI["OpenAI via ChatGPT plan"]
+  style Platform fill:#e6f7f4,stroke:#087c70,color:#102e38
+  style Runs fill:#0b213c,color:#ffffff,stroke:#00867a
 ```
 
-Your app uses a scoped Steerwick token. The CLI manages its own login. Choose a provider per run. **OpenAI is the default** and sends input for remote processing. Use `provider: "ollama"` for local inference. Tools and connected apps may still contact other services. [Explore the runtime, permissions and data flow](docs/architecture.md).
+The CLI manages your ChatGPT login. Your application only receives a Steerwick token. New runs default to OpenAI. Select `provider: "ollama"` explicitly for local inference. [Explore the architecture and data flow](docs/architecture.md).
 
 ## Quickstart
 
@@ -118,43 +146,128 @@ Use `npm run down` to stop the server after active work finishes. To run in the 
 
 Use `npm run --silent steerwick -- doctor` or `node scripts/steerwick.js doctor` from the checkout. The same command supports `up`, `down`, `paths`, `token` and `--version`. For example, `node scripts/steerwick.js token list` lists grants without revealing secrets. The original npm scripts remain available.
 
-## One person, one local installation
-
-Each person installs and runs their own copy. The server listens on `127.0.0.1:8787` by default. Keep it on loopback and give access only to software you trust with your own Codex permissions. Sharing the project means sharing code. Your accounts, credentials and running instance stay under your control.
-
-Steerwick is an independent [MIT-licensed project](LICENSE). It has no affiliation with or endorsement from OpenAI or Ollama. **Upgrading from v1.6.0 or earlier?** Read [migration and rollback](MIGRATION.md) before starting the new server. The default agent workspace and private state locations have changed. See the [changelog](CHANGELOG.md) and [security guide](SECURITY.md).
-
-| Provider | Where inference runs | What you need |
-|---|---|---|
-| **OpenAI** (`openai`, default) | OpenAI processes the prompt and any supplied content remotely. | Your own eligible ChatGPT plan, a ChatGPT login in the global Codex CLI and available included usage. No separate OpenAI Platform API key is required. |
-| **Ollama** (`ollama`) | An installed model runs on your computer through Ollama at `127.0.0.1:11434`. | The global Codex CLI and a local Ollama model that supports completion and tools. Model inference uses no ChatGPT allowance. |
-
-Both paths use `codex app-server --stdio`. Steerwick translates local HTTP requests into Codex JSON-RPC calls and streams events back. For OpenAI, **the CLI owns login and refresh**. The adapter checks the account and allowance without extracting ChatGPT credentials. The bearer token your app sends to the local API is generated by Steerwick and works only with that installation.
-
-Choose `provider: "ollama"` explicitly for local inference. New runs default to OpenAI. A failed run never switches providers automatically. Tools and connected services can have their own network access, so review their permissions before working with sensitive files.
-
-## Personal use and OpenAI guidance
-
-OpenAI describes [building specialized applications with Codex](https://developers.openai.com/blog/codex-as-a-platform) and recommends app-server for interfaces that need live events, ongoing conversations and user approvals. That is the integration pattern behind this project.
-
-- **Existing local integrations.** OpenAI’s [app-server authentication guidance](https://learn.chatgpt.com/docs/app-server#auth-endpoints) says existing local or open-source apps can continue using app-server authentication. It excludes commercial or hosted services from that authentication path. This project is for your own tasks on your own machine. The guidance does not establish blanket permission to offer subscription-backed API access to unrelated tools.
-- **Your account and allowance.** Follow the [OpenAI Terms of Use](https://openai.com/policies/terms-of-use/) or your applicable workspace agreement. Keep your login private, use your own account for your own requests and respect usage limits. [Codex authentication](https://learn.chatgpt.com/docs/auth) and [ChatGPT plan usage](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan) explain eligibility, shared allowances and credits. An allowance check cannot guarantee a spending cap.
-- **Future option.** OpenAI recommends evaluating [Sign in with ChatGPT for open-source apps](https://developers.openai.com/siwc/token-sharing-open-source). That separate app-level authorization flow is deferred. Its [plan-usage terms, section 3.1](https://openai.com/policies/sign-in-with-chatgpt-terms/) limit authorization to the connected app. The current server uses the CLI’s own ChatGPT login.
-
 ## Connect a personal app
 
-Give each app its own revocable credential. Create one in a private terminal, then store the returned `token` in the app's trusted local backend. The first command grants only `quota:read`. The second grants enough access to use the [notes example](examples/notes/README.md) with direct attachments.
+Use **one app token per application**. A grant has three independent parts. API scopes control operations. The workspace selects the directory tree, and the sandbox controls edits. Steerwick checks the bearer token on each request. The Codex CLI separately handles provider authentication.
 
 ```sh
-npm run --silent token create dashboard
-npm run --silent token create notes discovery:read,runs:create,runs:read,runs:cancel
-npm run --silent token list
-npm run --silent token revoke REPLACE_WITH_CLIENT_ID
+# From the Steerwick checkout in a private terminal
+npm run --silent token -- create notes discovery:read,runs:create,runs:read,runs:cancel
+npm run --silent token -- list
+npm run --silent token -- --help
 ```
 
-Each protected operation states its required scope in Swagger and in `x-required-scope`. Runs, approvals and reusable uploads belong to the client that created the run or upload. The owner token supports all operations for its own resources and can clear installation-wide quota history. A client with the wrong scope gets HTTP 403. Another client's run ID returns 404. Revocation ends stream access and blocks future requests. It does not undo work already started.
+Save just the returned `token` value in your trusted backend's secret store. The examples below use the `STEERWICK_TOKEN` environment variable. New app tokens begin with `sw_`. Pass the whole value as a bearer token. [Capture a token directly in a shell](docs/developer-guide.md#create-and-manage-tokens) or use your application's secret manager. Keep the `id` for revocation. Listing shows grants without revealing credentials.
 
-`npm run doctor` and **GET /v1/capabilities** check the CLI handshake, providers, manual review setting and execution limit without submitting a prompt. They can contact both providers. For local-only discovery, use `npm run notes -- --provider ollama --list`. To run the sample with an installed model, use `npm run notes -- --provider ollama examples/notes/sample.md`. Add `--model MODEL_ID` before the file to choose an exact model.
+### Personal app grants
+
+| Grant | What the app can do |
+| --- | --- |
+| `discovery:read` | Check its own access, provider readiness, session, models, skills and integrations |
+| `runs:create` | Start or continue a turn, including direct file attachments |
+| `runs:read` | List its runs, get results and follow events or streams |
+| `runs:steer` | Add instructions during an active turn |
+| `runs:cancel` | Interrupt its active turn |
+| `runs:delete` | Delete its finished records and optionally the corresponding logs |
+| `uploads:write` | Create and delete reusable uploads |
+| `requests:read` | Inspect pending questions and proposed actions |
+| `requests:respond` | Answer questions or approve or decline an action. Reserve for trusted human review. |
+| `quota:read` | Read OpenAI subscription quota, stream updates and query history |
+| `monitor:read` | See aggregate activity across local clients |
+
+Omitting the scope list grants only `quota:read`. An explicit list replaces the default. Each operation in Swagger lists its required scope. Runs, approvals and uploaded files belong to the credential that created them. Owner access is reserved for administration, including clearing quota history.
+
+Use `npm run --silent token -- revoke CLIENT_ID` to block future access and end streams. Revocation does not cancel work already started. See [token examples and combinations](docs/developer-guide.md#choose-grants).
+
+### Check effective access
+
+```sh
+curl -fsS -H "Authorization: Bearer $STEERWICK_TOKEN" \
+  http://127.0.0.1:8787/v1/access
+```
+
+[GET /v1/access](http://127.0.0.1:8787/docs#/Discovery/getAccess) returns the caller's grants, workspace, allowed roots, effective sandbox, server limit and manual review setting. It needs `discovery:read` and works offline. For provider readiness use `GET /v1/capabilities` or `npm run doctor`. These can contact both providers.
+
+## Workspaces and sandbox modes
+
+The server sets the maximum access. Each app token selects one directory tree and a mode. A request can reduce access further. These rules apply to both OpenAI and Ollama, including multipart requests.
+
+| Mode | What a run may do |
+| --- | --- |
+| `read-only` | Read ordinary files in the selected folder. This is the default for the server and app tokens. |
+| `workspace-write` | Read, create, update and delete ordinary files inside the selected folder, subject to OS and CLI restrictions. Requires both a write-enabled server and an explicit write grant for the app. |
+
+No unrestricted mode is available. The sandbox disables direct network access for local commands. Connected services and explicitly approved actions may have broader access. Review [security limitations](SECURITY.md) before choosing folders.
+
+### Give an app a writable reports folder
+
+Keep the primary workspace separate. Add a dedicated directory to the server's allowed roots, then issue a credential bound to it. Wait for active runs to finish before restarting. Preserve any custom environment settings you already use.
+
+```sh
+reports="$HOME/Documents/SteerwickApps/Reports"
+mkdir -p "$reports/drafts"
+npm run down
+STEERWICK_WORKSPACE_ROOTS="$reports" STEERWICK_SANDBOX=workspace-write npm run up
+
+npm run --silent token -- create reporter discovery:read,runs:create,runs:read \
+  --workspace "$reports" --sandbox workspace-write
+```
+
+Keep the `--` after `token` so npm passes `--workspace` to Steerwick. If no workspace is pinned, the app uses the primary directory, normally `~/.steerwick/workspace`. If no sandbox is granted, the app remains read-only even on a write-enabled server. The owner follows the server maximum. A grant on a parent directory includes its descendants, so use separate sibling folders for independent apps.
+
+### Narrow a run to a subdirectory
+
+Authorize [Swagger](http://127.0.0.1:8787/docs) with the reporter token. Check `GET /v1/access`, then send the following body to `POST /v1/runs`. This example uses a local Ollama model.
+
+```json
+{
+  "provider": "ollama",
+  "workspace": "drafts",
+  "sandbox": "workspace-write",
+  "prompt": "Create a new outline.md with three headings. Leave any existing file unchanged."
+}
+```
+
+The response includes the effective `workspace` and `sandbox`. Verify the file under `Reports/drafts`. For an inspection pass, send `"sandbox": "read-only"`. With multipart, place both settings in `options`. Omit them to inherit the app defaults on a new run.
+
+Use an existing relative subdirectory or an allowed absolute path. Parent traversal, symlink escapes and excess permissions are rejected. A saved thread keeps its physical folder and may only reduce its sandbox permissions. [See the two-app walkthrough and error codes](docs/developer-guide.md#configure-two-applications).
+
+## Python SDK
+
+From the checkout, run `python3 -m pip install ./python` in a Python 3.9+ virtual environment. Supply an app token with `discovery:read,runs:create,runs:read`. This example checks the app's access and asks a local Ollama model to summarize files without editing them.
+
+```python
+import os
+from steerwick import SteerwickClient
+
+client = SteerwickClient(os.environ["STEERWICK_TOKEN"])
+print(client.get_access()["workspace"])
+result = client.run({
+    "provider": "ollama",
+    "workspace": ".",
+    "sandbox": "read-only",
+    "prompt": "List the Markdown documents here and summarize each in one sentence."
+})
+print(result["status"], result.get("error") or result.get("output"))
+```
+
+The client uses Python's standard library at runtime. See the [Python guide](python/README.md) for streaming, files, retry handling and approvals.
+
+## TypeScript and JavaScript SDK
+
+From a sibling Node project, run `npm install ../steerwick/sdk` or adjust the relative path to your checkout. To make a portable archive, run `npm pack -w sdk` in the server project and install the resulting tgz. See [the SDK guide](sdk/README.md) for a streaming example. Set `STEERWICK_TOKEN` in your local backend environment to the token returned by `npm run --silent token create myapp discovery:read,runs:create,runs:read`. Keep it out of browser bundles and source control. This example uses OpenAI and may consume plan allowance.
+
+```js
+import { SteerwickClient } from 'steerwick-client'
+
+const client = new SteerwickClient({
+  token: process.env.STEERWICK_TOKEN
+})
+console.log(await client.getAccess())
+const run = await client.startRun({ provider: 'openai', sandbox: 'read-only', prompt: 'Summarize these notes. The launch is next Tuesday.', effort: 'Medium' })
+const result = await client.wait(run.id)
+console.log(result.status, result.error ?? result.output)
+```
 
 ## Choose a provider
 
@@ -167,7 +280,7 @@ Both providers use the global Codex CLI and the same local bearer token. In [Swa
 
 ```sh
 base=http://127.0.0.1:8787
-auth="Authorization: Bearer $(npm run --silent token)"
+auth="Authorization: Bearer $STEERWICK_TOKEN"
 curl -sS -H "$auth" "$base/v1/providers"
 curl -sS -H "$auth" "$base/v1/models?provider=openai"
 curl -sS -H "$auth" "$base/v1/models?provider=ollama"
@@ -184,61 +297,6 @@ Ollama discovery reads `/api/tags` and `/api/show` without downloading models. R
 
 For local turns the server supplies a temporary model catalog to Codex and uses the loopback Responses endpoint. It does not edit or depend on an Ollama CLI profile. GGUF models use fewer tools (no subagents, goals, plugins or Node REPL) because the local runner can default to 4,096 tokens. Increase Ollama's context setting if long prompts exceed the runtime limit. Connected app mentions and web search are disabled for local turns. Local inference alone does not isolate the machine from network traffic by tools or MCP servers.
 
-## Local monitoring dashboard
-
-Version 1.8.0 serves [the dashboard](http://127.0.0.1:8787/dashboard) alongside Swagger. If upgrading a running instance, wait for active work to finish, stop it and start it again with the same settings. Use **Preview with sample data** to try the controls without any token or subscription queries.
-
-For live data, create a dedicated display token in a private terminal from this checkout.
-
-```sh
-npm run --silent token create dashboard quota:read,monitor:read
-```
-
-Paste only the returned `token` value beginning with `ch_` into **App token**. The page keeps it in memory until you disconnect or reload. Decline any browser offer to save the value. Keep the owner credential and credentials that can start or approve runs out of this view.
-
-| Scope | Data shown |
-| --- | --- |
-| `quota:read` | Current five-hour and weekly plan percentages, reset times, included usage and local quota history. The live stream can contact OpenAI through the CLI. |
-| `monitor:read` | Occupied slots, pending requests, completion and failure counts and measured turn tokens grouped by provider. No model turns or provider checks. |
-| Both | Both panels. A missing ChatGPT login still allows viewing local activity. |
-
-For local activity only, issue `npm run --silent token create activity monitor:read`. For a quota-only display, use `npm run --silent token create usage`. The browser checks permissions by calling the read endpoints. An insufficient scope hides the corresponding panel without querying the provider.
-
-Quota uses the shared SSE feed. The chart shows one, six or 24 hours in local time, up to 2,500 recent readings. Gaps longer than 150 seconds are left open. **Refresh** requests a fresh quota reading if authorized. A detected stream closure clears old readings before reconnecting. The dashboard polls activity every five seconds. `GET /v1/monitor` aggregates the current process's last 100 retained in-memory runs **across all local app clients**. Starting workers count as occupied. Deleted and restored records are excluded. Token counts cover finished turns with known deltas only. These counters can decrease as records age out and restart from zero on server restart. Individual prompts, outputs, identifiers, models and permission details stay outside this report.
-
-## Display OpenAI subscription quota
-
-In [Swagger](http://127.0.0.1:8787/docs#/Discovery/getQuota), authorize with the local bearer token. Execute **GET /v1/quota** twice within a minute and compare `fetchedAt`. Set **refresh** to **true** to request a fresh reading. Then try [GET /v1/quota/history](http://127.0.0.1:8787/docs#/Discovery/getQuotaHistory) with **limit** set to **1**. Copy `nextBefore` into **before** for older readings. Stop once the cursor is null. The optional provider on all three routes accepts only `openai`.
-
-```sh
-base=http://127.0.0.1:8787
-auth="Authorization: Bearer $(npm run --silent token)"
-curl -fsS -H "$auth" "$base/v1/quota"
-curl -fsS -H "$auth" "$base/v1/quota?refresh=true"
-curl -fsS -H "$auth" "$base/v1/quota/history?limit=10"
-curl -N -H "$auth" "$base/v1/quota/stream"
-```
-
-The stream stays open until you press Ctrl+C. Trigger a refresh in Swagger while curl is listening. Swagger buffers open streams, so use curl or [the SDK](sdk/README.md#live-codex-subscription-quota) to see events as they arrive. Keep the local token on a trusted backend. Send it in the Authorization header only.
-
-### How refreshes work
-
-- The global CLI uses [Codex app-server](https://developers.openai.com/codex/app-server/) method `account/rateLimits/read` to read the signed-in subscription, even when included usage is exhausted. Quota reads start no model turns. Checks before starting and steering OpenAI turns always ask Codex directly.
-- One server process shares a snapshot for up to 60 seconds or until a future window reset, whichever comes first. Simultaneous refreshes share one read. Responses retain `Cache-Control: no-store`. Use `refresh=true` after switching accounts.
-- Every stream receives `quota.snapshot` on connection and on successful refresh, even if percentages are unchanged. Its JSON data contains `type` and `quota`. One timer refreshes the snapshot every 60 seconds while any streams are connected. The last disconnect stops polling. A reconnect sends the latest snapshot. Read history to fill gaps.
-- Each OpenAI run completion schedules a refresh even with no subscribers. During an OpenAI run, `account/rateLimits/updated` invalidates the cache and triggers a fresh read for subscribers. The server groups bursts over 500 ms. Ollama runs never trigger quota checks.
-- HTTP 401 indicates an invalid local token. HTTP 403 on a remote read can indicate a missing ChatGPT login. A failed refresh clears the cached reading. After a stream opens, `quota.error` contains `status` and `error`. Mark the display stale until the next snapshot. The server retries while connected.
-
-Display `fiveHour.remainingPercent` and `weekly.remainingPercent` separately. Use `fetchedAt` for the sample time and localize each UTC `resetsAt`. A null window or reset is unavailable. Zero remaining is a real value. `ordinaryUsageAllowed` is the separate included-usage flag and can be null.
-
-### Local history
-
-`GET /v1/quota/history` returns samples for the current account, newest first. Follow `nextBefore` using the `before` parameter. The default page has 100 entries and the maximum is 500. Once history exists, reading it can require checking the CLI login and remote account limits at startup, after an account change or after 60 seconds. An account change clears the previous snapshot and closes existing quota streams when detected. Force a refresh after switching accounts.
-
-The private file `<state>/quota.sqlite` retains the latest 43,200 successful monitor readings across accounts, roughly 30 days at one sample per minute. Extra refreshes can shorten that span. Node may print an experimental SQLite warning. The owner can call **DELETE /v1/quota/history** to clear saved samples across accounts. This leaves plan usage unchanged. Monitoring can record new readings immediately.
-
-The database stores normalized quota readings under a hashed account key. It excludes raw account identifiers, credentials, prompts and raw Codex responses. Cache hits, failed reads and internal allowance checks add no rows. Idle periods can have gaps. OpenAI usage from other clients can affect these percentages. History cannot attribute changes to a specific app or recover usage before monitoring began. If saving fails, the server logs a warning and still delivers the live reading.
-
 ## Set an Ollama context window
 
 For **POST /v1/runs**, pass an optional positive integer `contextWindow` in tokens. For multipart uploads, put the same property inside the JSON `options` field. In Swagger, choose **Ollama — override the context window**.
@@ -249,41 +307,13 @@ For **POST /v1/runs**, pass an optional positive integer `contextWindow` in toke
   "model": "gemma4:12b",
   "contextWindow": 131072,
   "prompt": "Summarize the attached document.",
-  "attachments": [{"name":"notes.txt","text":"Begin the migration on Monday."}]
+  "attachments": [{"name":"notes.txt","text":"Begin the review on Monday."}]
 }
 ```
 
 Check **GET /v1/models?provider=ollama** for each model's `contextWindow` (default) and `maxContextWindow` (largest accepted override). The default is 65,536 or the smaller model limit. If Ollama reports no valid limit, both values are 65,536. Omission always uses the default, including when continuing a saved thread. Invalid, oversized or OpenAI overrides return HTTP 400 before inference.
 
 The run response and `run.starting` event report the context window configured for Codex. This setting does not change the Ollama daemon's memory allocation, active runner limits, attachment limits or other applications' requests.
-
-## Troubleshooting on macOS
-
-If a turn reports `sandbox-exec: sandbox_apply: Operation not permitted`, the server may have inherited an outer sandbox that prevents Codex from starting its own sandbox. Text, model discovery, steering and cancellation can still work. Once active runs finish, restart the service from your regular Terminal. This preserves the Codex sandbox and local token. A normal Terminal is also appropriate if the launcher cannot signal the previous process.
-
-```sh
-npm run check:isolation
-npm run down && npm run up
-npm run doctor
-```
-
-The isolation check uses synthetic files and the global CLI sandbox in both access modes. It starts no inference. The optional `npm run check:tools` command uses one real Light turn to verify a temporary workspace file read and counts toward your plan.
-
-## Billing and permissions
-
-- OpenAI runs use the existing [Codex ChatGPT login](https://developers.openai.com/codex/auth/). Steerwick never reads or serves the CLI credential file. Codex handles authentication and refresh. No OpenAI API key or separate Platform billing setup is needed.
-- The OpenAI process filters inherited OpenAI and Codex API-key variables, requests the built-in OpenAI provider, checks the account type and refuses API-key sessions. It requires a positive `ordinaryUsageAllowed` from Codex before starting or steering. If the CLI lacks this field, update the CLI. There is no API-key fallback.
-- OpenAI runs consume the same [plan allowance](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan) as your other Codex work. The check is a snapshot. It cannot enforce a spending cap on an active turn or across concurrent clients. Check account-level credit, auto-recharge and overage settings if you want to prevent spending beyond included usage. The server does not change these settings.
-- Keep the owner token private. Clients sharing a credential can see each other’s runs. Any credential with run creation rights can invoke tools with the configured Codex permissions. The server listens only on IPv4 loopback, checks Host and Origin, and rejects cross-origin browser requests. Connect through your application backend. Do not publish the port, embed the token in frontend code or accept prompts from untrusted users.
-- The workspace for new installations is `~/.steerwick/workspace`. This starts as an empty directory. Commands run under the Codex read-only sandbox by default. Read-only mode does not ensure confidentiality or disable every configured integration. Review your Codex tools and keep sensitive files out of projects you ask the agent to inspect. Approval requests are denied unless you enable manual review and provide an explicit decision.
-- To allow edits in a specific working directory, restart from your terminal with the following settings. All clients share the workspace and sandbox. Requests cannot override them. Avoid concurrent edits in the same files.
-
-```sh
-npm run down
-STEERWICK_WORKSPACE=/absolute/path/to/your/repo STEERWICK_SANDBOX=workspace-write npm run up
-```
-
-Set `PORT` to change 8787. Pass the same value to `up`, `down` and `smoke`, and set the matching SDK baseUrl. The operating system or parent process may impose further restrictions.
 
 ## Files, skills and run options
 
@@ -299,7 +329,7 @@ In [Swagger](http://127.0.0.1:8787/docs#/Runs/startRun), open **POST /v1/runs** 
 
 ```sh
 curl 'http://127.0.0.1:8787/v1/runs?waitSeconds=30' \
-  -H "Authorization: Bearer $(npm run --silent token)" \
+  -H "Authorization: Bearer $STEERWICK_TOKEN" \
   -F 'prompt=Compare the two documents and summarize the changes.' \
   -F 'files=@before.pdf' -F 'files=@after.pdf' \
   -F 'options={"effort":"Medium","webSearch":"disabled"}'
@@ -335,7 +365,7 @@ The endpoint normally returns HTTP 202 right after acceptance. Optional `waitSec
 
 ### Select skills and tools
 
-Use **GET /v1/skills** for enabled skill names. Use **GET /v1/integrations** for enabled plugin and callable app IDs. The server resolves names using this workspace's CLI catalog and passes native skill or mention items. Access still depends on sign-in, permissions and the tools available to Codex. A mention can lead to external tool activity. Choose only trusted skills and integrations.
+Use **GET /v1/skills** for enabled skill names in the app’s default workspace. Use **GET /v1/integrations** for enabled plugin and callable app IDs. The server resolves names using the selected run workspace’s CLI catalog and passes native skill or mention items. Access still depends on sign-in, permissions and the tools available to Codex. A mention can lead to external tool activity. Choose only trusted skills and integrations.
 
 ```json
 {
@@ -354,6 +384,8 @@ Use **GET /v1/skills** for enabled skill names. Use **GET /v1/integrations** for
 | Start field | How it works |
 | --- | --- |
 | `serviceTier` | Uses standard speed by default. Select an advertised ID such as `priority` for Fast. Faster tiers may consume more plan usage. |
+| `workspace` | Existing subdirectory or absolute path within the app grant. Omit to use the app root or saved folder. |
+| `sandbox` | `read-only` or `workspace-write` within the app and server limits. |
 | `webSearch` | Request `disabled`, `cached`, `indexed` or `live` for built-in search. Availability depends on the model and workspace policy. |
 | `verbosity` | Request `low`, `medium` or `high` response detail where supported. |
 | `reasoningSummary` | Ask Codex for `auto`, `concise`, `detailed` or `none`. The adapter does not stream private reasoning. |
@@ -371,14 +403,14 @@ When available, `usage` is the cumulative Codex thread token count including ear
 
 Every run is non-interactive by default. Codex can perform operations already allowed by its sandbox and configured tools. An operation requiring an extra grant is denied. A pending command cannot be approved by posting a steering message.
 
-To offer manual review, wait for any active work to finish. In a normal Terminal restart with the server switch enabled. The server remains loopback-only. For an app to review its own runs, grant it `requests:read` and `requests:respond` in addition to its run scopes. Only grant these to trusted clients. An approval can allow access beyond the normal sandbox.
+To offer manual review, wait for any active work to finish. In a normal Terminal restart with the server switch enabled. Include your workspace, sandbox and other custom variables in that command as well. The server remains loopback-only. For an app to review its own runs, grant it `requests:read` and `requests:respond` in addition to its run scopes. Only grant these to trusted clients. An approval can allow access beyond the normal sandbox.
 
 ```sh
 npm run down
 STEERWICK_MANUAL_REQUESTS=1 npm run up
 ```
 
-Verify `manualRequests: true` through **GET /v1/session**. Use `npm run down && npm run up` without that environment variable to turn the feature off. A run still requires the explicit opt-in below.
+Verify `manualRequests: true` through **GET /v1/access**. Use `npm run down && npm run up` without that environment variable to turn the feature off. A run still requires the explicit opt-in below.
 
 ```json
 {
@@ -424,11 +456,12 @@ Six runs can execute at once. Two additional CLI slots serve discovery and one s
 
 ## API
 
-[OpenAPI 3.1 JSON](http://127.0.0.1:8787/openapi.json) is also in `openapi.json`. Send the local bearer token to all /v1 routes. Use JSON for request bodies. A run corresponds to one turn. By default it creates an ephemeral thread. A steering message appends new input to that exact turn using [turn/steer](https://developers.openai.com/codex/app-server/). A completed turn cannot be steered. Use previousRunId to continue a saved conversation.
+[OpenAPI 3.1 JSON](http://127.0.0.1:8787/openapi.json) is also in `openapi.json`. Send the local bearer token to all /v1 routes. Use JSON for request bodies or multipart for file uploads and direct file runs. A run corresponds to one turn. By default it creates an ephemeral thread. A steering message appends new input to that exact turn using [turn/steer](https://developers.openai.com/codex/app-server/). A completed turn cannot be steered. Use previousRunId to continue a saved conversation.
 
 | Method | Path | Result |
 | --- | --- | --- |
 | GET | /health | Local HTTP liveness |
+| GET | /v1/access | Caller scopes, workspace roots, sandbox and review settings without provider access |
 | GET | /v1/monitor | Read-only aggregate activity by provider across clients of this process |
 | GET | /v1/capabilities | CLI version, provider readiness, features and execution limit |
 | GET | /v1/session | Login, included usage flag, sandbox and workspace |
@@ -455,7 +488,7 @@ Six runs can execute at once. Two additional CLI slots serve discovery and one s
 
 ```sh
 base=http://127.0.0.1:8787
-auth="Authorization: Bearer $(npm run --silent token)"
+auth="Authorization: Bearer $STEERWICK_TOKEN"
 curl -sS -H "$auth" "$base/v1/models"
 curl -sS -H "$auth" -H 'Content-Type: application/json' \
   -d '{"prompt":"Draft setup instructions for a simple notes app.","effort":"Light"}' "$base/v1/runs"
@@ -472,14 +505,73 @@ tail -f "$logs/$id.jsonl"
 
 Each SSE data field is an Activity object. Save its `seq` and reconnect with `?after=SEQ`. Streams close on terminal status. Closing a stream leaves the run active. HTTP 410 indicates unavailable replay. Check the current run and account for any missing events. The SDK reconnects interrupted activity streams with bounded retries and raises `EventCursorExpiredError` for a replay gap.
 
+## Local monitoring dashboard
+
+Open [the dashboard](http://127.0.0.1:8787/dashboard) alongside Swagger. Use **Preview with sample data** to try the controls without any token or subscription queries.
+
+For live data, create a dedicated display token in a private terminal from this checkout.
+
+```sh
+npm run --silent token create dashboard quota:read,monitor:read
+```
+
+Paste only the returned `token` value into **App token**. The page keeps it in memory until you disconnect or reload. Decline any browser offer to save the value. Keep the owner credential and credentials that can start or approve runs out of this view.
+
+| Scope | Data shown |
+| --- | --- |
+| `quota:read` | Current five-hour and weekly plan percentages, reset times, included usage and local quota history. The live stream can contact OpenAI through the CLI. |
+| `monitor:read` | Occupied slots, pending requests, completion and failure counts and measured turn tokens grouped by provider. No model turns or provider checks. |
+| Both | Both panels. A missing ChatGPT login still allows viewing local activity. |
+
+For local activity only, issue `npm run --silent token create activity monitor:read`. For a quota-only display, use `npm run --silent token create usage`. The browser checks permissions by calling the read endpoints. An insufficient scope hides the corresponding panel without querying the provider.
+
+Quota uses the shared SSE feed. The chart shows one, six or 24 hours in local time, up to 2,500 recent readings. Gaps longer than 150 seconds are left open. **Refresh** requests a fresh quota reading if authorized. A detected stream closure clears old readings before reconnecting. The dashboard polls activity every five seconds. `GET /v1/monitor` aggregates the current process's last 100 retained in-memory runs **across all local app clients**. Starting workers count as occupied. Deleted and restored records are excluded. Token counts cover finished turns with known deltas only. These counters can decrease as records age out and restart from zero on server restart. Individual prompts, outputs, identifiers, models and permission details stay outside this report.
+
+## Display OpenAI subscription quota
+
+Use a token with `quota:read` for these examples. In [Swagger](http://127.0.0.1:8787/docs#/Discovery/getQuota), authorize with the local bearer token. Execute **GET /v1/quota** twice within a minute and compare `fetchedAt`. Set **refresh** to **true** to request a fresh reading. Then try [GET /v1/quota/history](http://127.0.0.1:8787/docs#/Discovery/getQuotaHistory) with **limit** set to **1**. Copy `nextBefore` into **before** for older readings. Stop once the cursor is null. The optional provider on all three routes accepts only `openai`.
+
+```sh
+base=http://127.0.0.1:8787
+auth="Authorization: Bearer $STEERWICK_TOKEN"
+curl -fsS -H "$auth" "$base/v1/quota"
+curl -fsS -H "$auth" "$base/v1/quota?refresh=true"
+curl -fsS -H "$auth" "$base/v1/quota/history?limit=10"
+curl -N -H "$auth" "$base/v1/quota/stream"
+```
+
+The stream stays open until you press Ctrl+C. Trigger a refresh in Swagger while curl is listening. Swagger buffers open streams, so use curl or [the SDK](sdk/README.md#live-codex-subscription-quota) to see events as they arrive. Keep the local token on a trusted backend. Send it in the Authorization header only.
+
+### How refreshes work
+
+- The global CLI uses [Codex app-server](https://developers.openai.com/codex/app-server/) method `account/rateLimits/read` to read the signed-in subscription, even when included usage is exhausted. Quota reads start no model turns. Checks before starting and steering OpenAI turns always ask Codex directly.
+- One server process shares a snapshot for up to 60 seconds or until a future window reset, whichever comes first. Simultaneous refreshes share one read. Responses retain `Cache-Control: no-store`. Use `refresh=true` after switching accounts.
+- Every stream receives `quota.snapshot` on connection and on successful refresh, even if percentages are unchanged. Its JSON data contains `type` and `quota`. One timer refreshes the snapshot every 60 seconds while any streams are connected. The last disconnect stops polling. A reconnect sends the latest snapshot. Read history to fill gaps.
+- Each OpenAI run completion schedules a refresh even with no subscribers. During an OpenAI run, `account/rateLimits/updated` invalidates the cache and triggers a fresh read for subscribers. The server groups bursts over 500 ms. Ollama runs never trigger quota checks.
+- HTTP 401 indicates an invalid local token. HTTP 403 on a remote read can indicate a missing ChatGPT login. A failed refresh clears the cached reading. After a stream opens, `quota.error` contains `status` and `error`. Mark the display stale until the next snapshot. The server retries while connected.
+
+Display `fiveHour.remainingPercent` and `weekly.remainingPercent` separately. Use `fetchedAt` for the sample time and localize each UTC `resetsAt`. A null window or reset is unavailable. Zero remaining is a real value. `ordinaryUsageAllowed` is the separate included-usage flag and can be null.
+
+### Local history
+
+`GET /v1/quota/history` returns samples for the current account, newest first. Follow `nextBefore` using the `before` parameter. The default page has 100 entries and the maximum is 500. Once history exists, reading it can require checking the CLI login and remote account limits at startup, after an account change or after 60 seconds. An account change clears the previous snapshot and closes existing quota streams when detected. Force a refresh after switching accounts.
+
+The private file `<state>/quota.sqlite` retains the latest 43,200 successful monitor readings across accounts, roughly 30 days at one sample per minute. Extra refreshes can shorten that span. Node may print an experimental SQLite warning. The owner can call **DELETE /v1/quota/history** to clear saved samples across accounts. This leaves plan usage unchanged. Monitoring can record new readings immediately.
+
+The database stores normalized quota readings under a hashed account key. It excludes raw account identifiers, credentials, prompts and raw Codex responses. Cache hits, failed reads and internal allowance checks add no rows. Idle periods can have gaps. OpenAI usage from other clients can affect these percentages. History cannot attribute changes to a specific app or recover usage before monitoring began. If saving fails, the server logs a warning and still delivers the live reading.
+
 ## Data and retention
 
 Up to 100 recent runs and 4,000 events per run are held in memory. Restarting clears these results. With `persist: true`, the adapter saves minimal metadata in `<state>/runs.sqlite`. Restored records have `restored: true` and lack previous text and event replay. Unfinished saved work becomes `interrupted` after shutdown or detection of an exited worker service. The adapter never replays a command or restores approval grants. Only the latest saved turn can be continued. Deleting it does not reopen an older turn.
 
-Existing installations keep their original settings and paths. The table shows defaults for new installations. See [configuration compatibility](MIGRATION.md).
+Saved records include the physical workspace and sandbox mode. The [configuration reference](docs/developer-guide.md#configure-the-server) covers startup commands, custom ports and client settings.
 
 | Server setting | Default | Effect |
 | --- | --- | --- |
+| `PORT` | 8787 | HTTP port on IPv4 loopback |
+| `STEERWICK_SANDBOX` | `read-only` | Maximum mode, either `read-only` or `workspace-write` |
+| `STEERWICK_WORKSPACE_ROOTS` | Unset | Extra allowed absolute directory trees separated by `:` on macOS |
+| `STEERWICK_MANUAL_REQUESTS` | Off | Set to `1` to permit opt-in review |
 | `STEERWICK_STATE_DIR` | `~/.steerwick/state` | Private credentials, databases and logs |
 | `STEERWICK_WORKSPACE` | `~/.steerwick/workspace` | Existing directory for custom workspaces, separate from private state |
 | `STEERWICK_HISTORY_DAYS` | 30 | Saved run metadata retention, 1–3,650 days |
@@ -489,35 +581,47 @@ Existing installations keep their original settings and paths. The table shows d
 
 History and run logs are pruned at startup and daily. Activity logs in `<state>/logs/<run-id>.jsonl` contain timestamps, sequence numbers, provider, model, effort, item types, status, text lengths and command exit codes when present. They exclude prompt bodies, message text, raw commands, tool output and credentials. Manage service diagnostics in `<state>/logs/server.log` separately. Deleting adapter records, logs or uploads leaves any CLI-managed conversations and provider data under their own controls.
 
-## Python SDK
+## One person, one local installation
 
-In a Python 3.9+ virtual environment run `python -m pip install ./python` or install the wheel in `release/`. The client uses the standard library at runtime. With a dashboard token supplied as `STEERWICK_TOKEN`, this example reads local activity without starting a model turn.
+Each person installs and runs their own copy. The server listens on `127.0.0.1:8787` by default. Keep it on loopback and give access only to software you trust with your own Codex permissions. Sharing the project means sharing code. Your accounts, credentials and running instance stay under your control.
 
-```python
-import os
-from steerwick import SteerwickClient
+Steerwick is an independent [MIT-licensed project](LICENSE). It has no affiliation with or endorsement from OpenAI or Ollama. See the [changelog](CHANGELOG.md) and [security guide](SECURITY.md).
 
-client = SteerwickClient(os.environ["STEERWICK_TOKEN"])
-for group in client.get_monitor()["providers"]:
-    print(group["provider"], group["active"], group["pendingRequests"])
+| Provider | Where inference runs | What you need |
+|---|---|---|
+| **OpenAI** (`openai`, default) | OpenAI processes the prompt and any supplied content remotely. | Your own eligible ChatGPT plan, a ChatGPT login in the global Codex CLI and available included usage. No separate OpenAI Platform API key is required. |
+| **Ollama** (`ollama`) | An installed model runs on your computer through Ollama at `127.0.0.1:11434`. | The global Codex CLI and a local Ollama model that supports completion and tools. Model inference uses no ChatGPT allowance. |
+
+Both paths use `codex app-server --stdio`. Steerwick translates local HTTP requests into Codex JSON-RPC calls and streams events back. For OpenAI, **the CLI owns login and refresh**. The adapter checks the account and allowance without extracting ChatGPT credentials. The bearer token your app sends to the local API is generated by Steerwick and works only with that installation.
+
+Choose `provider: "ollama"` explicitly for local inference. New runs default to OpenAI. A failed run never switches providers automatically. Tools and connected services can have their own network access, so review their permissions before working with sensitive files.
+
+## Billing and permissions
+
+- OpenAI runs use the existing [Codex ChatGPT login](https://developers.openai.com/codex/auth/). Steerwick never reads or serves the CLI credential file. Codex handles authentication and refresh. No OpenAI API key or separate Platform billing setup is needed.
+- The OpenAI process filters inherited OpenAI and Codex API-key variables, requests the built-in OpenAI provider, checks the account type and refuses API-key sessions. It requires a positive `ordinaryUsageAllowed` from Codex before starting or steering. If the CLI lacks this field, update the CLI. There is no API-key fallback.
+- OpenAI runs consume the same [plan allowance](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan) as your other Codex work. The check is a snapshot. It cannot enforce a spending cap on an active turn or across concurrent clients. Check account-level credit, auto-recharge and overage settings if you want to prevent spending beyond included usage. The server does not change these settings.
+- Keep the owner token private. Clients sharing a credential can see each other’s runs. Any credential with run creation rights can invoke tools with the configured Codex permissions. The server listens only on IPv4 loopback, checks Host and Origin, and rejects cross-origin browser requests. Connect through your application backend. Do not publish the port, embed the token in frontend code or accept prompts from untrusted users.
+
+## Personal use and OpenAI guidance
+
+OpenAI describes [building specialized applications with Codex](https://developers.openai.com/blog/codex-as-a-platform) and recommends app-server for interfaces that need live events, ongoing conversations and user approvals. That is the integration pattern behind this project.
+
+- **Existing local integrations.** OpenAI’s [app-server authentication guidance](https://learn.chatgpt.com/docs/app-server#auth-endpoints) says existing local or open-source apps can continue using app-server authentication. It excludes commercial or hosted services from that authentication path. This project is for your own tasks on your own machine. The guidance does not establish blanket permission to offer subscription-backed API access to unrelated tools.
+- **Your account and allowance.** Follow the [OpenAI Terms of Use](https://openai.com/policies/terms-of-use/) or your applicable workspace agreement. Keep your login private, use your own account for your own requests and respect usage limits. [Codex authentication](https://learn.chatgpt.com/docs/auth) and [ChatGPT plan usage](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan) explain eligibility, shared allowances and credits. An allowance check cannot guarantee a spending cap.
+- **Future option.** OpenAI recommends evaluating [Sign in with ChatGPT for open-source apps](https://developers.openai.com/siwc/token-sharing-open-source). That separate app-level authorization flow is deferred. Its [plan-usage terms, section 3.1](https://openai.com/policies/sign-in-with-chatgpt-terms/) limit authorization to the connected app. The current server uses the CLI’s own ChatGPT login.
+
+## Troubleshooting on macOS
+
+If a turn reports `sandbox-exec: sandbox_apply: Operation not permitted`, the server may have inherited an outer sandbox that prevents Codex from starting its own sandbox. Text, model discovery, steering and cancellation can still work. Once active runs finish, restart the service from your regular Terminal. This preserves the Codex sandbox and local token. A normal Terminal is also appropriate if the launcher cannot signal the previous process.
+
+```sh
+npm run check:isolation
+npm run down && npm run up
+npm run doctor
 ```
 
-See the [Python guide](python/README.md) for model selection, direct attachments, streaming, approvals, timeouts and retry handling. Use a separate credential with run permissions for agent work.
-
-## TypeScript and JavaScript SDK
-
-From a sibling Node project, run `npm install ../steerwick/sdk` or adjust the relative path to your checkout. To make a portable archive, run `npm pack -w sdk` in the server project and install the resulting tgz. See [the SDK guide](sdk/README.md) for a streaming example. Set `STEERWICK_TOKEN` in your local backend environment to the token returned by `npm run --silent token create myapp runs:create,runs:read`. Keep it out of browser bundles and source control.
-
-```js
-import { SteerwickClient } from 'steerwick-client'
-
-const client = new SteerwickClient({
-  token: process.env.STEERWICK_TOKEN
-})
-const run = await client.startRun({ prompt: 'Summarize these notes. The launch is next Tuesday.', effort: 'Medium' })
-const result = await client.wait(run.id)
-console.log(result.status, result.error ?? result.output)
-```
+The isolation check uses synthetic files to verify both access modes and confirm that parent files, sibling workspaces and private state stay excluded. It starts no inference. The optional `npm run check:tools` command uses one real Light turn to verify a temporary workspace file read and counts toward your plan.
 
 ## Develop and test
 

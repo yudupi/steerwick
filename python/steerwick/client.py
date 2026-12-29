@@ -156,6 +156,10 @@ class SteerwickClient:
     def health(self) -> api.Health:
         return self._call("health")
 
+    def get_access(self) -> api.Access:
+        """Return this credential's effective policy without contacting a provider."""
+        return self._call("getAccess")
+
     def get_monitor(self) -> api.Monitor:
         return self._call("getMonitor")
 

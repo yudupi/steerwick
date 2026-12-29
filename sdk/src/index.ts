@@ -3,6 +3,8 @@ import { EventSourceParserStream } from 'eventsource-parser/stream'
 import type { paths, components, operations } from './schema.js'
 export type { paths, components, operations }
 type Schema = components['schemas']
+export type Access = Schema['Access']
+export type Sandbox = Access['sandbox']
 export type Monitor = Schema['Monitor']
 export type Capabilities = Schema['Capabilities']
 export type StartOptions = { idempotencyKey?: string }
@@ -81,6 +83,9 @@ export class SteerwickClient {
   }
   async health() {
     return unpack(await this.api.GET('/health'))
+  }
+  async getAccess(signal?: AbortSignal): Promise<Access> {
+    return unpack(await this.api.GET('/v1/access', { signal }))
   }
   async getMonitor(signal?: AbortSignal): Promise<Monitor> {
     return unpack(await this.api.GET('/v1/monitor', { signal }))

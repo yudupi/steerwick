@@ -2,6 +2,8 @@ import { type Client } from 'openapi-fetch';
 import type { paths, components, operations } from './schema.js';
 export type { paths, components, operations };
 type Schema = components['schemas'];
+export type Access = Schema['Access'];
+export type Sandbox = Access['sandbox'];
 export type Monitor = Schema['Monitor'];
 export type Capabilities = Schema['Capabilities'];
 export type StartOptions = {
@@ -43,6 +45,7 @@ export declare class SteerwickClient {
     health(): Promise<{
         status: "ok";
     }>;
+    getAccess(signal?: AbortSignal): Promise<Access>;
     getMonitor(signal?: AbortSignal): Promise<Monitor>;
     getCapabilities(signal?: AbortSignal): Promise<Capabilities>;
     deleteQuotaHistory(): Promise<{
@@ -113,6 +116,8 @@ export declare class SteerwickClient {
     }>;
     listRuns(): Promise<{
         id: string;
+        workspace: string;
+        sandbox: "read-only" | "workspace-write";
         provider: "openai" | "ollama";
         contextWindow?: number;
         threadId: string;
@@ -142,6 +147,8 @@ export declare class SteerwickClient {
     }[]>;
     startRun(body: Start, query?: operations['startRun']['parameters']['query'], options?: StartOptions): Promise<{
         id: string;
+        workspace: string;
+        sandbox: "read-only" | "workspace-write";
         provider: "openai" | "ollama";
         contextWindow?: number;
         threadId: string;
@@ -174,6 +181,8 @@ export declare class SteerwickClient {
     run(body: Start, signal?: AbortSignal): Promise<Run>;
     getRun(id: string, signal?: AbortSignal): Promise<{
         id: string;
+        workspace: string;
+        sandbox: "read-only" | "workspace-write";
         provider: "openai" | "ollama";
         contextWindow?: number;
         threadId: string;
@@ -206,6 +215,8 @@ export declare class SteerwickClient {
     }>;
     steerRun(id: string, message: string | Steering): Promise<{
         id: string;
+        workspace: string;
+        sandbox: "read-only" | "workspace-write";
         provider: "openai" | "ollama";
         contextWindow?: number;
         threadId: string;
@@ -265,6 +276,8 @@ export declare class SteerwickClient {
     }[]>;
     respondToRequest(id: string, requestId: string, body: Decision): Promise<{
         id: string;
+        workspace: string;
+        sandbox: "read-only" | "workspace-write";
         provider: "openai" | "ollama";
         contextWindow?: number;
         threadId: string;
@@ -294,6 +307,8 @@ export declare class SteerwickClient {
     }>;
     cancelRun(id: string): Promise<{
         id: string;
+        workspace: string;
+        sandbox: "read-only" | "workspace-write";
         provider: "openai" | "ollama";
         contextWindow?: number;
         threadId: string;

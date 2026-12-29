@@ -66,7 +66,7 @@ export interface paths {
         post?: never;
         /**
          * Clear adapter quota history for this installation
-         * @description Removes all stored quota samples across accounts, including legacy records. Future reads may add new readings. Does not reset your subscription.
+         * @description Removes all stored quota samples across accounts, including older records. Future reads may add new readings. Does not reset your subscription.
          *
          *     Owner token only.
          */
@@ -102,6 +102,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Inspect your app token and effective workspace permissions
+         * @description Returns only this caller’s grants, allowed workspace roots, default workspace, effective sandbox, server limit and manual review setting. Works without a provider login and starts no worker. Use a scoped app token in Authorize.
+         *
+         *     Required local scope: discovery:read.
+         */
+        get: operations["getAccess"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -127,7 +149,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Check ChatGPT authentication and included usage
+         * Check ChatGPT login, included usage and app defaults
          * @description Required local scope: discovery:read.
          */
         get: operations["getSession"];
@@ -324,7 +346,11 @@ export interface paths {
         put?: never;
         /**
          * Start a new Codex turn
-         * @description **Choose a provider**
+         * @description **Workspace and sandbox**
+         *
+         *     Check `GET /v1/access` with the same token. Omit both fields for the app defaults. Set `workspace` to an existing child such as `drafts` and `sandbox` to `read-only` or `workspace-write`. For multipart put both inside `options`. Access outside the grant returns 403. A saved thread keeps its directory and can only reduce permissions. The response includes the effective settings.
+         *
+         *     **Choose a provider**
          *
          *     New runs default to `openai` (ChatGPT subscription). Choose `ollama` for local inference. Use `GET /v1/models?provider=ollama` for model IDs and efforts. Ollama runs disable connected app mentions and web search. Saved threads stay on their original provider.
          *
@@ -346,7 +372,7 @@ export interface paths {
          *
          *     Only previously uploaded files need `uploadId`. Inline text and base64 attachments omit it. For a prompt alone, omit `attachments`.
          *
-         *     Runs are non-interactive unless you choose manual. For a test, check that GET /v1/session shows manualRequests=true, choose Manual approval test, set waitSeconds to 30, then Execute. Copy the run id to GET /v1/runs/{id}/requests. Check the full command before responding. Choose Decline for the first test. This uses one real Codex turn. Set persist to save a thread for continuation.
+         *     Runs are non-interactive unless you choose manual. For a test, check that GET /v1/access shows manualRequests=true, choose Manual approval test, set waitSeconds to 30, then Execute. Copy the run id to GET /v1/runs/{id}/requests. Check the full command before responding. Choose Decline for the first test. This uses one real Codex turn. Set persist to save a thread for continuation.
          *
          *     Required local scope: runs:create. Runs and uploads belong to the calling client.
          */
@@ -649,11 +675,28 @@ export interface components {
             recentLimit: number;
             providers: components["schemas"]["ProviderActivity"][];
         };
+        Access: {
+            owner: boolean;
+            scopes: ("quota:read" | "monitor:read" | "discovery:read" | "runs:create" | "runs:read" | "runs:steer" | "runs:cancel" | "runs:delete" | "uploads:write" | "requests:read" | "requests:respond")[];
+            /** @description Default physical directory for new runs with this token. */
+            workspace: string;
+            /** @description The directory trees this credential may select. An app sees only its own root. */
+            workspaceRoots: string[];
+            /**
+             * @description Effective default and maximum for new runs. Write access requires both server and token permission.
+             * @enum {string}
+             */
+            sandbox: "read-only" | "workspace-write";
+            /** @enum {string} */
+            serverSandbox: "read-only" | "workspace-write";
+            manualRequests: boolean;
+        };
         Capabilities: {
             serverVersion: string;
             cliVersion: string | null;
             cliCompatible: boolean;
-            sandbox: string;
+            /** @enum {string} */
+            sandbox: "read-only" | "workspace-write";
             manualRequests: boolean;
             maxRunSeconds: number;
             providers: {
@@ -731,6 +774,13 @@ export interface components {
         };
         Start: {
             prompt: string;
+            /** @description Existing directory under the app root. Use a relative subdirectory or an allowed absolute path. No ~ expansion or parent traversal. Omit to inherit the app root or the saved thread directory. */
+            workspace?: string;
+            /**
+             * @description Use read-only to inspect files or workspace-write to permit edits inside this directory. Both server and token must allow writes. A continuation may reduce access, never increase it.
+             * @enum {string}
+             */
+            sandbox?: "read-only" | "workspace-write";
             /** @description Ollama only. Token budget for this request, up to maxContextWindow from GET /v1/models?provider=ollama. Omit to use 65,536 or the smaller model limit, including on continuations. */
             contextWindow?: number;
             /**
@@ -829,6 +879,10 @@ export interface components {
         Run: {
             /** Format: uuid */
             id: string;
+            /** @description Effective physical directory used for the run. */
+            workspace: string;
+            /** @enum {string} */
+            sandbox: "read-only" | "workspace-write";
             /** @enum {string} */
             provider: "openai" | "ollama";
             /** @description Ollama token budget configured for this run. The runtime may impose a lower limit. */
@@ -1117,6 +1171,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Deleted"];
+                };
+            };
+            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
+            default: {
+                headers: {
+                    /** @description Minimum delay in seconds when a retry is appropriate. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Access */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Access"];
                 };
             };
             /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
@@ -1538,7 +1623,7 @@ export interface operations {
                     files: string[];
                     /**
                      * @description JSON object containing optional Start properties except prompt, up to 1 MiB. Existing attachments count toward the combined limits.
-                     * @example {"provider":"openai","effort":"Medium"}
+                     * @example {"provider":"openai","effort":"Medium","workspace":".","sandbox":"read-only"}
                      */
                     options?: string;
                 };
@@ -1561,6 +1646,24 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Run"];
+                };
+            };
+            /** @description The credential lacks runs:create, the workspace is unavailable or outside the grant (WORKSPACE_DENIED), or the requested mode exceeds the permitted sandbox (SANDBOX_DENIED). Login and manual review restrictions also apply. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The workspace differs from the saved thread (WORKSPACE_CONFLICT), the turn is no longer resumable or the idempotency key conflicts with an earlier start. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */

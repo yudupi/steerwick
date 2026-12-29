@@ -7,7 +7,16 @@ client = SteerwickClient("local-test-token", sys.argv[1], timeout=5)
 assert client.health()["status"] == "ok"
 assert client.get_monitor()["serverVersion"] == schema.VERSION
 assert client.get_capabilities()["providers"]["ollama"]["ready"]
+access = client.get_access()
+assert access["owner"] and "runs:create" in access["scopes"]
+assert access["workspaceRoots"] == [access["workspace"]]
+assert access["sandbox"] == "read-only"
 assert client.get_session()["auth"] == "chatgpt"
+try:
+    client.start_run({"prompt": "deny", "sandbox": "workspace-write"})
+    raise AssertionError("Expected sandbox rejection")
+except SteerwickError as exc:
+    assert (exc.status, exc.code) == (403, "SANDBOX_DENIED")
 assert len(client.list_providers()) == 2
 assert client.list_models("ollama")[0]["selectable"]
 assert client.list_models("openai", include_hidden=True)
@@ -18,8 +27,9 @@ with closing(client.stream_quota()) as stream:
     assert next(stream)["type"] == "quota.snapshot"
 
 file = client.upload_file(("note.txt", b"hello"))
-body = {"prompt": "hello", "interaction": "manual", "attachments": [{"uploadId": file["id"]}]}
+body = {"prompt": "hello", "workspace": ".", "sandbox": "read-only", "interaction": "manual", "attachments": [{"uploadId": file["id"]}]}
 run = client.start_run(body, idempotency_key="first")
+assert run["workspace"] == access["workspace"] and run["sandbox"] == "read-only"
 rid = run["id"]
 assert client.start_run(body, idempotency_key="first")["id"] == rid
 assert client.get_run(rid)["pendingRequests"] == 1
@@ -33,9 +43,10 @@ assert list(client.stream_events(rid))[-1]["type"] == "run.cancelled"
 assert client.delete_upload(file["id"])["deleted"]
 assert client.delete_run(rid, delete_log=True)["deleted"]
 
-options = {"prompt": "read", "provider": "ollama", "contextWindow": 32768}
+options = {"prompt": "read", "provider": "ollama", "contextWindow": 32768, "workspace": ".", "sandbox": "read-only"}
 files = [("a.md", b"one"), ("b.txt", b"two")]
 local = client.start_run_with_files(options, files, idempotency_key="second")
+assert local["workspace"] == access["workspace"] and local["sandbox"] == "read-only"
 assert local["contextWindow"] == 32768
 assert client.start_run_with_files(options, files, idempotency_key="second")["id"] == local["id"]
 try:

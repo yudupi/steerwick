@@ -1,7 +1,7 @@
 """Generated from openapi.json by npm run generate. Do not edit."""
 from typing import Any, Literal, TypedDict, Union
 
-VERSION = "1.8.0"
+VERSION = "1.9.0"
 OPERATIONS = {
     "getMonitor": ("GET", "/v1/monitor"),
     "getCapabilities": ("GET", "/v1/capabilities"),
@@ -9,6 +9,7 @@ OPERATIONS = {
     "getQuotaHistory": ("GET", "/v1/quota/history"),
     "deleteRun": ("DELETE", "/v1/runs/{id}"),
     "getRun": ("GET", "/v1/runs/{id}"),
+    "getAccess": ("GET", "/v1/access"),
     "health": ("GET", "/health"),
     "getSession": ("GET", "/v1/session"),
     "getQuota": ("GET", "/v1/quota"),
@@ -165,6 +166,16 @@ class Monitor(TypedDict):
     providers: list[ProviderActivity]
 
 
+class Access(TypedDict):
+    owner: bool
+    scopes: list[Literal["quota:read", "monitor:read", "discovery:read", "runs:create", "runs:read", "runs:steer", "runs:cancel", "runs:delete", "uploads:write", "requests:read", "requests:respond"]]
+    workspace: str
+    workspaceRoots: list[str]
+    sandbox: Literal["read-only", "workspace-write"]
+    serverSandbox: Literal["read-only", "workspace-write"]
+    manualRequests: bool
+
+
 class CapabilitiesProvidersOpenai(TypedDict):
     ready: bool
     message: str
@@ -193,7 +204,7 @@ class Capabilities(TypedDict):
     serverVersion: str
     cliVersion: Union[str, None]
     cliCompatible: bool
-    sandbox: str
+    sandbox: Literal["read-only", "workspace-write"]
     manualRequests: bool
     maxRunSeconds: int
     providers: CapabilitiesProviders
@@ -281,6 +292,8 @@ class _StartRequired(TypedDict):
 
 
 class Start(_StartRequired, total=False):
+    workspace: str
+    sandbox: Literal["read-only", "workspace-write"]
     contextWindow: int
     provider: Literal["openai", "ollama"]
     attachments: list[Union[StartAttachmentsItemVariant1, StartAttachmentsItemVariant2, StartAttachmentsItemVariant3]]
@@ -335,6 +348,8 @@ class Steering(_SteeringRequired, total=False):
 
 class _RunRequired(TypedDict):
     id: str
+    workspace: str
+    sandbox: Literal["read-only", "workspace-write"]
     provider: Literal["openai", "ollama"]
     threadId: str
     turnId: str

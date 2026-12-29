@@ -521,7 +521,7 @@ export class Runs {
     if (manual && !this.manualRequests)
       throw new Problem(
         403,
-        'Manual review is disabled. Enable HEADLESS_MANUAL_REQUESTS=1 at server startup.',
+        'Manual review is disabled. Enable STEERWICK_MANUAL_REQUESTS=1 at server startup.',
       )
     if (!manual && body.requestTimeoutSeconds !== undefined)
       throw new Problem(400, 'Timeout requires manual interaction.')

@@ -19,7 +19,7 @@ File = Union[str, Path, Tuple[str, bytes]]
 _MAX_UPLOAD = 8 * 1024 * 1024
 
 
-class CodexError(Exception):
+class SteerwickError(Exception):
     def __init__(self, status: int, message: str, code: Optional[str] = None,
                  retry_after_seconds: Optional[int] = None):
         self.status = status
@@ -28,8 +28,8 @@ class CodexError(Exception):
         super().__init__(message)
 
 
-class EventCursorExpiredError(CodexError):
-    def __init__(self, error: CodexError, after: int):
+class EventCursorExpiredError(SteerwickError):
+    def __init__(self, error: SteerwickError, after: int):
         self.after = after
         super().__init__(410, str(error), error.code)
 
@@ -81,7 +81,7 @@ def _events(response: http.client.HTTPResponse) -> Iterator[Any]:
     # completely parsed sequence, never from an unconfirmed SSE id.
 
 
-class CodexClient:
+class SteerwickClient:
     """One token, one local installation. timeout is a socket inactivity limit."""
 
     def __init__(self, token: str, base_url: str = "http://127.0.0.1:8787", *, timeout: float = 180):
@@ -141,10 +141,10 @@ class CodexClient:
                     if not isinstance(details, dict):
                         details = {}
                     delay = str(details.get("retryAfterSeconds", response.getheader("Retry-After")))
-                    raise CodexError(response.status, details.get("error") or response.reason,
+                    raise SteerwickError(response.status, details.get("error") or response.reason,
                                      details.get("code"), int(delay) if delay.isdecimal() else None)
                 if stream and response.headers.get_content_type() != "text/event-stream":
-                    raise CodexError(response.status, "Expected an event stream.", "INVALID_STREAM")
+                    raise SteerwickError(response.status, "Expected an event stream.", "INVALID_STREAM")
                 yield response
         finally:
             connection.close()
@@ -245,7 +245,7 @@ class CodexClient:
                         if event["seq"] <= cursor:
                             continue
                         if event["seq"] != cursor + 1:
-                            raise CodexError(200, "Missing event sequence.", "EVENT_GAP")
+                            raise SteerwickError(200, "Missing event sequence.", "EVENT_GAP")
                         cursor = event["seq"]
                         yield event
                         if event["type"] in {"run.completed", "run.failed", "run.cancelled",
@@ -255,7 +255,7 @@ class CodexClient:
                 if state.get("finishedAt") and state["lastEventId"] == cursor:
                     return
                 raise ConnectionError("Stream ended before turn completion.")
-            except CodexError as error:
+            except SteerwickError as error:
                 if error.status == 410:
                     raise EventCursorExpiredError(error, cursor) from error
                 if (attempt == max_retries or error.status not in {429, 502, 503, 504}

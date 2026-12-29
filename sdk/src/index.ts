@@ -24,7 +24,7 @@ export type PendingRequest = Schema['PendingRequest']
 export type Decision = Schema['Decision']
 export type Activity = Schema['Activity']
 
-export class CodexError extends Error {
+export class SteerwickError extends Error {
   constructor(
     public readonly status: number,
     message: string,
@@ -32,10 +32,10 @@ export class CodexError extends Error {
     public readonly retryAfterSeconds?: number,
   ) {
     super(message)
-    this.name = 'CodexError'
+    this.name = 'SteerwickError'
   }
 }
-export class EventCursorExpiredError extends CodexError {
+export class EventCursorExpiredError extends SteerwickError {
   constructor(
     message: string,
     public readonly after: number,
@@ -56,7 +56,7 @@ function unpack<T>(result: { data?: T; error?: unknown; response: Response }): T
   if (!result.response.ok || result.data === undefined) {
     const detail = result.error as Schema['Error'] | undefined
     const retry = result.response.headers.get('Retry-After')
-    throw new CodexError(
+    throw new SteerwickError(
       result.response.status,
       detail?.error ?? result.response.statusText,
       detail?.code,
@@ -66,12 +66,12 @@ function unpack<T>(result: { data?: T; error?: unknown; response: Response }): T
   return result.data
 }
 
-export class CodexClient {
+export class SteerwickClient {
   readonly api: Client<paths>
   constructor({ token, baseUrl = 'http://127.0.0.1:8787' }: { token: string; baseUrl?: string }) {
     const url = new URL(baseUrl)
     if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(url.hostname))
-      throw new Error('Use the local Codex server URL.')
+      throw new Error('Use the local Steerwick server URL.')
     if (!token?.trim()) throw new Error('A local server token is required.')
     this.api = createClient<paths>({
       baseUrl: url.origin,
@@ -274,10 +274,10 @@ export class CodexClient {
         if (attempt >= maxRetries) throw new Error('Event stream closed before the run finished.')
       } catch (error) {
         signal?.throwIfAborted()
-        if (error instanceof CodexError && error.status === 410)
+        if (error instanceof SteerwickError && error.status === 410)
           throw new EventCursorExpiredError(error.message, cursor, error.code)
         if (attempt >= maxRetries) throw error
-        if (error instanceof CodexError) {
+        if (error instanceof SteerwickError) {
           if (![429, 502, 503, 504].includes(error.status)) throw error
           if (error.retryAfterSeconds !== undefined) {
             if (error.retryAfterSeconds > 5) throw error
@@ -340,3 +340,6 @@ function pause(ms: number, signal?: AbortSignal) {
     signal?.addEventListener('abort', abort, { once: true })
   })
 }
+
+// Backward-compatible names for existing consumers.
+export { SteerwickClient as CodexClient, SteerwickError as CodexError }

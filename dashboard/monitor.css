@@ -1,11 +1,11 @@
 :root {
   color-scheme: light;
-  --ink: #142e32;
+  --ink: #0b213c;
   --mute: #576b74;
-  --teal: #007d69;
-  --blue: #635bcd;
+  --teal: #00756e;
+  --blue: #485cc4;
   --line: #dce5e5;
-  --paper: #f5f8f8;
+  --paper: #f5f8fc;
   --accent: var(--teal);
   font:
     15px/1.5 -apple-system,
@@ -60,7 +60,7 @@ nav,
   letter-spacing: -0.7px;
   gap: 10px;
 }
-.brand svg {
+.brand img {
   width: 34px;
 }
 a,
@@ -156,11 +156,11 @@ footer {
 #live.live:before {
   content: '';
   display: inline-block;
-  background: #4fc79c;
+  background: #32d3bf;
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  box-shadow: 0 0 0 4px #4fc79c22;
+  box-shadow: 0 0 0 4px #32d3bf22;
 }
 #live.live:before {
   margin: 0 10px 1px 0;
@@ -182,14 +182,14 @@ footer {
   margin: auto;
 }
 .cover {
-  background: #113c3a;
+  background: linear-gradient(145deg, #0b213c 25%, #0e3b54 80%, #0e4b58);
   color: white;
   padding: 46px 42px 0;
   position: relative;
   min-height: 484px;
 }
 .cover h1 {
-  font-size: clamp(34px, 4vw, 49px);
+  font-size: clamp(34px, 3.8vw, 45px);
   letter-spacing: -2px;
   margin: 26px 0 16px;
 }
@@ -199,7 +199,7 @@ footer {
   max-width: 300px;
 }
 .cover .kicker {
-  color: #96ebc9;
+  color: #52ead8;
 }
 .art {
   position: absolute;
@@ -417,7 +417,7 @@ th {
   color: var(--mute);
   font-weight: 500;
   font-size: 13px;
-  background: #f5f8f8;
+  background: #f5f8fc;
 }
 :is(th, td):first-child {
   text-align: left;
@@ -470,7 +470,7 @@ th {
     font-size: 16px;
     gap: 6px;
   }
-  .brand svg {
+  .brand img {
     width: 27px;
   }
   nav,

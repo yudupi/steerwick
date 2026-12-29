@@ -1,6 +1,6 @@
 import createClient from 'openapi-fetch';
 import { EventSourceParserStream } from 'eventsource-parser/stream';
-export class CodexError extends Error {
+export class SteerwickError extends Error {
     status;
     code;
     retryAfterSeconds;
@@ -9,10 +9,10 @@ export class CodexError extends Error {
         this.status = status;
         this.code = code;
         this.retryAfterSeconds = retryAfterSeconds;
-        this.name = 'CodexError';
+        this.name = 'SteerwickError';
     }
 }
-export class EventCursorExpiredError extends CodexError {
+export class EventCursorExpiredError extends SteerwickError {
     after;
     constructor(message, after, code) {
         super(410, message, code ?? 'EVENT_CURSOR_EXPIRED');
@@ -31,16 +31,16 @@ function unpack(result) {
     if (!result.response.ok || result.data === undefined) {
         const detail = result.error;
         const retry = result.response.headers.get('Retry-After');
-        throw new CodexError(result.response.status, detail?.error ?? result.response.statusText, detail?.code, detail?.retryAfterSeconds ?? (retry && /^\d+$/.test(retry) ? Number(retry) : undefined));
+        throw new SteerwickError(result.response.status, detail?.error ?? result.response.statusText, detail?.code, detail?.retryAfterSeconds ?? (retry && /^\d+$/.test(retry) ? Number(retry) : undefined));
     }
     return result.data;
 }
-export class CodexClient {
+export class SteerwickClient {
     api;
     constructor({ token, baseUrl = 'http://127.0.0.1:8787' }) {
         const url = new URL(baseUrl);
         if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(url.hostname))
-            throw new Error('Use the local Codex server URL.');
+            throw new Error('Use the local Steerwick server URL.');
         if (!token?.trim())
             throw new Error('A local server token is required.');
         this.api = createClient({
@@ -207,11 +207,11 @@ export class CodexClient {
             }
             catch (error) {
                 signal?.throwIfAborted();
-                if (error instanceof CodexError && error.status === 410)
+                if (error instanceof SteerwickError && error.status === 410)
                     throw new EventCursorExpiredError(error.message, cursor, error.code);
                 if (attempt >= maxRetries)
                     throw error;
-                if (error instanceof CodexError) {
+                if (error instanceof SteerwickError) {
                     if (![429, 502, 503, 504].includes(error.status))
                         throw error;
                     if (error.retryAfterSeconds !== undefined) {
@@ -278,3 +278,5 @@ function pause(ms, signal) {
         signal?.addEventListener('abort', abort, { once: true });
     });
 }
+// Backward-compatible names for existing consumers.
+export { SteerwickClient as CodexClient, SteerwickError as CodexError };

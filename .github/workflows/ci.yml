@@ -1,4 +1,4 @@
-name: Local API and SDK
+name: Steerwick API and SDKs
 on: [push, pull_request]
 permissions:
   contents: read
@@ -22,7 +22,7 @@ jobs:
           python-version: '3.12'
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run generate
-      - run: git diff --exit-code -- openapi.json sdk/src/schema.ts sdk/dist python/codex_headless/schema.py
+      - run: git diff --exit-code -- openapi.json sdk/src/schema.ts sdk/dist python/steerwick/schema.py
       - run: npm test
       - run: npm run test:python
       - run: python -m pip install build "setuptools>=77" wheel

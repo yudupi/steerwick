@@ -66,4 +66,4 @@ function define(name) {
   if (annotation !== name) lines.push('', '', name + ' = ' + annotation)
 }
 Object.keys(schemas).forEach(define)
-writeFileSync('python/codex_headless/schema.py', lines.join('\n') + '\n')
+writeFileSync('python/steerwick/schema.py', lines.join('\n') + '\n')

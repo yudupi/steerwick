@@ -7,9 +7,9 @@ import { preparePaths } from '../src/paths.js'
 const paths = preparePaths()
 const client = await localClient(paths)
 const session = await client.getSession()
-if (session.workspace !== paths.workspace) throw Error('Match HEADLESS_WORKSPACE to the running server.')
+if (session.workspace !== paths.workspace) throw Error('Match STEERWICK_WORKSPACE to the running server.')
 const expected = randomBytes(10).toString('hex')
-const name = 'headless-test-' + randomBytes(6).toString('hex') + '.txt'
+const name = 'steerwick-test-' + randomBytes(6).toString('hex') + '.txt'
 const file = join(paths.workspace, name)
 writeFileSync(file, expected, { mode: 0o600, flag: 'wx' })
 try {

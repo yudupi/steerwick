@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { codexEnvironment, permissionProfile, resolveCodex } from '../src/codex.js'
 
 const cli = resolveCodex()
-const root = realpathSync(mkdtempSync(join(tmpdir(), 'headless-isolation-')))
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'steerwick-isolation-')))
 try {
   const stateDir = join(root, 'state')
   const workspace = join(root, 'workspace')

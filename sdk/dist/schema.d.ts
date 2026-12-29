@@ -760,7 +760,7 @@ export interface components {
             /** @description Installed app and plugin IDs from GET /v1/integrations. */
             mentions?: string[];
             /**
-             * @description none by default. manual requires HEADLESS_MANUAL_REQUESTS=1. Your app must handle request.pending.
+             * @description none by default. manual requires STEERWICK_MANUAL_REQUESTS=1. Your app must handle request.pending.
              * @enum {string}
              */
             interaction?: "none" | "manual";

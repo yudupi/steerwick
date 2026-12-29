@@ -13,9 +13,14 @@ import spec from '../openapi.json' with { type: 'json' }
 import { Problem } from './codex.js'
 
 const docs = `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<title>Codex Headless · Local API</title><meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="/docs/swagger-ui.css"></head>
-<body style="margin:0"><div id="swagger-ui"></div>
+<title>Steerwick · Swagger UI</title><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/steerwick.svg">
+<link rel="stylesheet" href="/docs/swagger-ui.css">
+<link rel="stylesheet" href="/docs/steerwick.css"></head>
+<body><header class="masthead"><nav aria-label="Steerwick">
+<strong><img src="/steerwick.svg" width="36" height="36" alt="">Steerwick</strong>
+<a href="/openapi.json">OpenAPI JSON</a><a href="/dashboard">Dashboard ↗</a>
+</nav></header><div id="swagger-ui"></div>
 <script src="/docs/swagger-ui-bundle.js"></script><script src="/docs/init.js"></script></body></html>`
 
 // Normalize before Fastify validates the same Start schema used for JSON.
@@ -207,6 +212,10 @@ export function build({ runs, token, instance, access }) {
       app.get('/dashboard/', serve)
     } else app.get('/dashboard/' + name, serve)
   }
+  const logo = readFileSync(new URL('../dashboard/steerwick.svg', import.meta.url))
+  const theme = readFileSync(new URL('../dashboard/swagger.css', import.meta.url))
+  app.get('/steerwick.svg', (_, reply) => reply.type('image/svg+xml').send(logo))
+  app.get('/docs/steerwick.css', (_, reply) => reply.type('text/css').send(theme))
   app.get('/', (_, reply) => reply.redirect('/docs'))
   for (const route of ['/docs', '/docs/'])
     app.get(route, (_, reply) => reply.type('text/html').send(docs))

@@ -1,0 +1,64 @@
+body {
+  margin: 0;
+  background: #f6f9fc;
+}
+.masthead {
+  background: #0b213c;
+  font:
+    600 14px system-ui,
+    sans-serif;
+}
+.masthead nav {
+  max-width: 1460px;
+  margin: auto;
+  padding: 14px 20px;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+.masthead strong {
+  margin-right: auto;
+  display: inline-flex;
+  gap: 10px;
+  align-items: center;
+  font-size: 21px;
+  letter-spacing: -0.7px;
+  color: white;
+}
+.masthead a {
+  color: #75f5e6;
+  text-decoration: none;
+}
+.masthead a:hover,
+.masthead a:focus {
+  text-decoration: underline;
+}
+.swagger-ui .info {
+  margin: 32px 0 26px;
+}
+.swagger-ui .info .title {
+  color: #0b213c;
+}
+.swagger-ui .scheme-container {
+  box-shadow: 0 1px 0 #d7e2eb;
+}
+.swagger-ui .info a,
+.swagger-ui .btn.authorize {
+  color: #006d67;
+}
+.swagger-ui .btn.authorize {
+  border-color: #007d74;
+}
+.swagger-ui .btn.authorize svg {
+  fill: #007d74;
+}
+@media (max-width: 540px) {
+  .masthead nav {
+    gap: 12px;
+    flex-wrap: wrap;
+    font-size: 13px;
+  }
+  .masthead strong {
+    width: 100%;
+  }
+}

@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path'
 import { check } from './source-archive.js'
 import sdk from '../sdk/package.json' with { type: 'json' }
 
-const temp = mkdtempSync(join(tmpdir(), 'codex-headless-consumer-'))
+const temp = mkdtempSync(join(tmpdir(), 'steerwick-consumer-'))
 try {
   const [pack] = JSON.parse(
     execFileSync('npm', ['pack', '-w', 'sdk', '--ignore-scripts', '--json', '--pack-destination', temp]),
@@ -45,8 +45,8 @@ try {
   writeFileSync(
     join(temp, 'consumer.ts'),
     `
-    import { CodexClient, type Run, type Start } from 'codex-headless-client'
-    const client = new CodexClient({token: 'fixture'})
+    import { SteerwickClient, type Run, type Start } from 'steerwick-client'
+    const client = new SteerwickClient({token: 'fixture'})
     export async function example(input: Start): Promise<Run> {
       const caps = await client.getCapabilities()
       const occupied: number = (await client.getMonitor()).occupied

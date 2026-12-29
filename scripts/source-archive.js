@@ -17,16 +17,20 @@ const files = [
   'CONTRIBUTING.md',
   'CHANGELOG.md',
   'MIGRATION.md',
+  'docs/first-app.md',
+  'docs/architecture.md',
   'dashboard/index.html',
+  'dashboard/steerwick.svg',
+  'dashboard/swagger.css',
   'dashboard/monitor.js',
   'dashboard/monitor.css',
   'python/README.md',
   'python/LICENSE',
   'python/pyproject.toml',
-  'python/codex_headless/__init__.py',
-  'python/codex_headless/py.typed',
-  'python/codex_headless/client.py',
-  'python/codex_headless/schema.py',
+  'python/steerwick/__init__.py',
+  'python/steerwick/py.typed',
+  'python/steerwick/client.py',
+  'python/steerwick/schema.py',
   'python/tests/test_client.py',
   'python/tests/api_consumer.py',
   'scripts/verify-python.py',
@@ -60,6 +64,7 @@ const files = [
     'generate-python',
     'notices',
     'service',
+    'steerwick',
     'smoke',
     'source-archive',
     'spec',
@@ -113,6 +118,6 @@ const extracted = unzipSync(zip)
 assert.deepEqual(Object.keys(extracted), files)
 for (const path of files) assert.ok(data[path].equals(extracted[path]), path)
 mkdirSync('release', { recursive: true })
-const path = 'release/codex-headless-' + manifest.version + '.zip'
+const path = 'release/steerwick-' + manifest.version + '.zip'
 writeFileSync(path, zip)
 console.log('Checked ' + files.length + ' source files in ' + path)

@@ -6,12 +6,12 @@ import pkg from '../package.json' with { type: 'json' }
 // Keep diagnostics suitable for sharing. Never print environment, paths,
 // authorization headers or CLI error output.
 async function doctor() {
-  console.log('Codex Headless ' + pkg.version + '  ·  Node ' + process.version)
+  console.log('Steerwick ' + pkg.version + '  ·  Node ' + process.version)
   let port
   try {
     port = resolvePaths().port
   } catch {
-    console.error('Configuration invalid. Check PORT and HEADLESS_* settings.')
+    console.error('Configuration invalid. Check PORT and STEERWICK_* settings.')
     return false
   }
   let cliInstalled = true
@@ -26,7 +26,7 @@ async function doctor() {
     client = await localClient()
   } catch {
     console.error(
-      'Could not verify server and local credential. Check PORT, HEADLESS_STATE_DIR and npm run up.',
+      'Could not verify server and local credential. Check PORT, STEERWICK_STATE_DIR and npm run up.',
     )
     return false
   }

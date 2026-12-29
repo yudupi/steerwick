@@ -27,13 +27,13 @@ import {
 import { preparePaths, resolvePaths, readOwner, ensureOwner } from '../src/paths.js'
 
 function fixture(t) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'headless-private-')))
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'steerwick-private-')))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const workspace = join(root, 'work'),
     stateDir = join(root, 'state')
   mkdirSync(workspace, { mode: 0o700 })
   return preparePaths(
-    resolvePaths({ HEADLESS_STATE_DIR: stateDir, HEADLESS_WORKSPACE: workspace }, root),
+    resolvePaths({ STEERWICK_STATE_DIR: stateDir, STEERWICK_WORKSPACE: workspace }, root),
   )
 }
 
@@ -84,11 +84,11 @@ test('state options enforce limits and isolated defaults', () => {
   assert.equal(p.uploadSeconds, 900)
   for (const [key, value] of Object.entries({
     PORT: 0,
-    HEADLESS_MAX_RUN_SECONDS: 86401,
-    HEADLESS_HISTORY_DAYS: 0,
-    HEADLESS_LOG_DAYS: -1,
-    HEADLESS_UPLOAD_SECONDS: 'abc',
-    HEADLESS_SANDBOX: 'off',
+    STEERWICK_MAX_RUN_SECONDS: 86401,
+    STEERWICK_HISTORY_DAYS: 0,
+    STEERWICK_LOG_DAYS: -1,
+    STEERWICK_UPLOAD_SECONDS: 'abc',
+    STEERWICK_SANDBOX: 'off',
   }))
     assert.throws(() => resolvePaths({ [key]: value }))
 })
@@ -98,7 +98,7 @@ test('app credentials default to quota only, store digests, revoke across proces
   const server = new Access(paths.stateDir)
   const cli = (...args) =>
     execFileSync(process.execPath, ['scripts/token.js', ...args], {
-      env: { ...process.env, HEADLESS_STATE_DIR: paths.stateDir },
+      env: { ...process.env, STEERWICK_STATE_DIR: paths.stateDir },
       encoding: 'utf8',
     })
   const { id, token } = JSON.parse(cli('create', 'dashboard'))
@@ -125,7 +125,7 @@ test('worker allowlist drops synthetic secrets and startup hooks', () => {
   const config = {
     ...allowed,
     OPENAI_API_KEY: 'dummy',
-    CODEX_HEADLESS_TOKEN: 'dummy',
+    STEERWICK_TOKEN: 'dummy',
     GITHUB_TOKEN: 'dummy',
     AWS_ACCESS_KEY_ID: 'dummy',
     NODE_OPTIONS: 'dummy',
@@ -201,4 +201,48 @@ test('quota account keys distinguish workspace and backend identity without expo
   await subscriptionQuota(rpc)
   assert.notEqual(rpc.accountKey, key)
   assert.notEqual(rpc.quotaKey, quotaKey)
+})
+
+test('Steerwick retains the original home, credentials and manual settings on upgrade', (t) => {
+  const { root } = fixture(t)
+  const fresh = resolvePaths({}, root, root)
+  assert.equal(fresh.stateDir, join(root, '.steerwick', 'state'))
+  assert.equal(fresh.manualRequests, false)
+  const oldHome = join(root, '.codex-headless')
+  const stateDir = join(oldHome, 'state')
+  const workspace = join(oldHome, 'workspace')
+  mkdirSync(workspace, { recursive: true, mode: 0o700 })
+  const before = preparePaths(
+    resolvePaths({ HEADLESS_STATE_DIR: stateDir, HEADLESS_WORKSPACE: workspace }, root, root),
+  )
+  const owner = ensureOwner(before)
+  const client = new Access(stateDir).create('app')
+  const after = preparePaths(resolvePaths({ HEADLESS_MANUAL_REQUESTS: '1' }, root, root))
+  assert.equal(after.stateDir, stateDir)
+  assert.equal(after.workspace, workspace)
+  assert.equal(after.manualRequests, true)
+  assert.equal(readOwner(after), owner)
+  assert.equal(new Access(after.stateDir).authenticate(client.token).id, client.id)
+  assert.equal(existsSync(fresh.stateDir), false)
+})
+
+test('legacy configuration aliases remain supported and new values take precedence', () => {
+  const old = {
+    HEADLESS_WORKSPACE: '/demo',
+    HEADLESS_STATE_DIR: '/private/state',
+    HEADLESS_UPLOAD_SECONDS: '123',
+    HEADLESS_HISTORY_DAYS: '10',
+    HEADLESS_LOG_DAYS: '2',
+    HEADLESS_MAX_RUN_SECONDS: '240',
+    HEADLESS_SANDBOX: 'workspace-write',
+    HEADLESS_MANUAL_REQUESTS: '1',
+  }
+  const current = Object.fromEntries(
+    Object.entries(old).map(([k, v]) => [k.replace('HEADLESS_', 'STEERWICK_'), v]),
+  )
+  assert.deepEqual(resolvePaths(old), resolvePaths(current))
+  const paths = resolvePaths({ ...old, STEERWICK_MANUAL_REQUESTS: '0', STEERWICK_SANDBOX: 'read-only' })
+  assert.equal(paths.manualRequests, false)
+  assert.equal(paths.sandbox, 'read-only')
+  assert.throws(() => resolvePaths({ ...old, STEERWICK_STATE_DIR: '' }), /Empty/)
 })

@@ -1,6 +1,6 @@
 # Security and private reporting
 
-Codex Headless is a single-user service for trusted software on one computer. Use a current preview and a compatible global Codex CLI. Keep the listener on loopback. Do not expose it through a tunnel, proxy, hosted web app or shared account.
+Steerwick is a single-user service for trusted software on one computer. Use a current preview and a compatible global Codex CLI. Keep the listener on loopback. Do not expose it through a tunnel, proxy, hosted web app or shared account.
 
 ## Before a real run
 

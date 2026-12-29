@@ -4,8 +4,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
-    <title>Local monitor · Codex Headless</title>
-    <link rel="icon" href="data:," />
+    <title>Local monitor · Steerwick</title>
+    <link rel="icon" href="/steerwick.svg" />
     <link rel="stylesheet" href="/dashboard/monitor.css" />
     <script type="module" src="/dashboard/monitor.js"></script>
   </head>
@@ -13,17 +13,8 @@
     <header>
       <div class="wrap bar">
         <div class="brand">
-          <svg viewBox="0 0 36 36" aria-hidden="true">
-            <rect width="36" height="36" rx="10" fill="#123736" />
-            <path
-              d="m9 11 7 7-7 7m10-1h9"
-              stroke="#97f2cf"
-              fill="none"
-              stroke-width="2.7"
-              stroke-linejoin="round"
-            />
-          </svg>
-          Codex Headless
+          <img src="/steerwick.svg" width="36" height="36" alt="" />
+          Steerwick
         </div>
         <nav>
           <a href="/docs" target="_blank" rel="noopener">API docs ↗</a>
@@ -35,13 +26,13 @@
       <section id="welcome">
         <div class="cover">
           <div class="kicker"><span class="dot"></span> LOCAL MONITOR</div>
-          <h1>Codex usage,<br />at a glance.</h1>
-          <p>Track your plan limits and see how OpenAI and Ollama runs are doing on this computer.</p>
+          <h1>Agent activity<br />at a glance.</h1>
+          <p>Follow local runs across your apps and check how much of your ChatGPT plan remains.</p>
           <svg class="art" viewBox="0 0 420 180" aria-hidden="true">
             <defs>
               <linearGradient id="fade" x1="0" x2="0" y1="0" y2="1">
-                <stop stop-color="#66edb8" stop-opacity=".35" />
-                <stop offset="1" stop-color="#66edb8" stop-opacity=".01" />
+                <stop stop-color="#2ee4cf" stop-opacity=".35" />
+                <stop offset="1" stop-color="#2ee4cf" stop-opacity=".01" />
               </linearGradient>
             </defs>
             <path
@@ -55,16 +46,16 @@
             />
             <path
               d="M0 131 45 105 85 115 140 66 188 80 227 56 269 71 320 41 360 49 420 14"
-              stroke="#7df1c2"
+              stroke="#52ead8"
               stroke-width="3"
               fill="none"
             />
-            <circle cx="360" cy="49" r="11" fill="#7df1c2" opacity=".25" />
-            <circle cx="360" cy="49" r="5" fill="#7df1c2" />
+            <circle cx="360" cy="49" r="11" fill="#52ead8" opacity=".25" />
+            <circle cx="360" cy="49" r="5" fill="#52ead8" />
           </svg>
         </div>
         <div class="entry">
-          <h2>Connect to this server</h2>
+          <h2>Connect to Steerwick</h2>
           <p>Run this in the project folder to create a read-only dashboard token.</p>
           <div class="command">
             <code id="command">npm run --silent token create dashboard quota:read,monitor:read</code

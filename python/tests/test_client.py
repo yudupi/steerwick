@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from codex_headless import CodexClient, CodexError, EventCursorExpiredError, schema
+from steerwick import SteerwickClient, SteerwickError, EventCursorExpiredError, schema
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -36,7 +36,7 @@ class ClientTest(unittest.TestCase):
     def setUp(self):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.requests, self.server.responses = [], []
-        self.client = CodexClient("test-only", "http://localhost:%s" % self.server.server_port)
+        self.client = SteerwickClient("test-only", "http://localhost:%s" % self.server.server_port)
         thread = threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True)
         thread.start()
         self.addCleanup(self.server.server_close)
@@ -53,7 +53,7 @@ class ClientTest(unittest.TestCase):
     def test_unsafe_inputs(self):
         for arg in ("https://example.org", "http://localhost@external.test", "http://localhost/path"):
             with self.assertRaises(ValueError):
-                CodexClient("test", arg)
+                SteerwickClient("test", arg)
         with self.assertRaises(ValueError):
             self.client.start_run({"prompt": "a"}, idempotency_key="key\nBad")
         with self.assertRaises(ValueError):
@@ -65,7 +65,7 @@ class ClientTest(unittest.TestCase):
     def test_no_redirect_or_proxy(self):
         self.server.responses.append((302, b"", {"Location": "/other"}))
         with patch.dict(os.environ, HTTP_PROXY="http://127.0.0.1:1"):
-            with self.assertRaises(CodexError) as ctx:
+            with self.assertRaises(SteerwickError) as ctx:
                 self.client.get_monitor()
         self.assertEqual(ctx.exception.status, 302)
         self.assertEqual(len(self.server.requests), 1)
@@ -89,7 +89,13 @@ class ClientTest(unittest.TestCase):
 
     def test_mutations_are_never_retried(self):
         self.server.responses.append((503, b'{"error":"busy"}', {"Retry-After": "3"}))
-        with self.assertRaises(CodexError) as ctx:
+        with self.assertRaises(SteerwickError) as ctx:
             self.client.start_run({"prompt": "hi"})
         self.assertEqual(ctx.exception.retry_after_seconds, 3)
         self.assertEqual(len(self.server.requests), 1)
+
+class SteerwickCompatibility(unittest.TestCase):
+    def test_previous_class_names(self):
+        from steerwick import CodexClient, CodexError
+        self.assertIs(CodexClient, SteerwickClient)
+        self.assertIs(CodexError, SteerwickError)

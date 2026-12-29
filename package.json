@@ -1,5 +1,5 @@
 {
-  "name": "codex-headless",
+  "name": "steerwick",
   "version": "1.8.0",
   "private": true,
   "type": "module",
@@ -25,7 +25,8 @@
     "notes": "node examples/notes/index.js",
     "check:isolation": "node scripts/check-isolation.js",
     "verify:release": "node scripts/verify-release.js",
-    "release:source": "node scripts/source-archive.js"
+    "release:source": "node scripts/source-archive.js",
+    "steerwick": "node scripts/steerwick.js"
   },
   "dependencies": {
     "@fastify/multipart": "9.4.0",
@@ -42,5 +43,14 @@
     "prettier": "^3.10.3",
     "typescript": "^5.9.3"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "description": "A local REST API for steering agents from your own apps with the Codex CLI and Ollama",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yudupi/steerwick.git"
+  },
+  "bin": {
+    "steerwick": "scripts/steerwick.js"
+  },
+  "homepage": "https://github.com/yudupi/steerwick#readme"
 }

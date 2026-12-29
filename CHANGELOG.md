@@ -1,6 +1,8 @@
 # Changelog
 
-## 1.8.0 · Local preview
+## 1.8.0 · Steerwick local preview
+
+- Renamed Codex Headless to Steerwick across GitHub, the local CLI, both SDKs, Swagger UI and the monitoring dashboard. Existing credentials, configuration and history remain usable. See [migration instructions](MIGRATION.md) for package imports and paths.
 
 - Added the [Python client](python/README.md) with generated OpenAPI routes and types, standard-library HTTP and streaming, direct file submission and tests against the same HTTP fixture as TypeScript.
 - Added the read-only [local dashboard](README.md#local-monitoring-dashboard), quota history chart and a sample preview. The new `monitor:read` permission authorizes aggregate process activity across apps through `GET /v1/monitor`. Existing tokens keep their current permissions.

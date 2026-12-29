@@ -6,6 +6,7 @@ import { Problem } from './problem.js'
 // Never accept a provider URL, credential or CLI configuration from an API caller.
 const defaultContextWindow = 65536
 const origin = 'http://127.0.0.1:11434'
+// Keep the original provider ID so saved Ollama threads remain resumable.
 export const localProvider = 'headless_ollama'
 
 async function request(path, model) {
@@ -166,7 +167,7 @@ export function localLaunch(model) {
     experimental_supported_tools: [],
     truncation_policy: { limit: 10000, mode: 'bytes' },
   }
-  const folder = mkdtempSync(join(tmpdir(), 'headless-ollama-'))
+  const folder = mkdtempSync(join(tmpdir(), 'steerwick-ollama-'))
   const cleanup = () => rmSync(folder, { recursive: true, force: true })
   try {
     const file = join(folder, 'model.json')

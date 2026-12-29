@@ -258,7 +258,7 @@ const schemas = {
       interaction: {
         ...interaction,
         description:
-          'none by default. manual requires HEADLESS_MANUAL_REQUESTS=1. Your app must handle request.pending.',
+          'none by default. manual requires STEERWICK_MANUAL_REQUESTS=1. Your app must handle request.pending.',
       },
       executionTimeoutSeconds: {
         ...num,
@@ -873,10 +873,10 @@ endpoint(
 const spec = {
   openapi: '3.1.0',
   info: {
-    title: 'Codex Headless',
+    title: 'Steerwick',
     version: '1.8.0',
     description:
-      'Codex with your ChatGPT subscription or local Ollama. For trusted owner access, run `npm run --silent token` in the project and paste the local token into **Authorize**. For a quota display use `npm run --silent token create dashboard` and copy only the token field. Visit [the local dashboard](/dashboard) for monitoring. Check GET /v1/capabilities for readiness. Never paste an OpenAI key or a ChatGPT credential. Use GET /v1/providers and GET /v1/models to choose a provider and model. GET /v1/session checks the OpenAI login only.',
+      'Start, monitor and steer agents from your own applications. Steerwick runs on your computer and connects to the Codex CLI with your ChatGPT plan or a local Ollama model. For trusted owner access, run `npm run --silent token` in the project and paste the local token into **Authorize**. For a quota display use `npm run --silent token create dashboard` and copy only the token field. Visit [the local dashboard](/dashboard) for monitoring. Check GET /v1/capabilities for readiness. Never paste an OpenAI key or a ChatGPT credential. Use GET /v1/providers and GET /v1/models to choose a provider and model. GET /v1/session checks the OpenAI login only.',
   },
   servers: [{ url: '/' }],
   security: [{ localToken: [] }],

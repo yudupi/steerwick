@@ -24,17 +24,17 @@ export type Upload = Schema['Upload'];
 export type PendingRequest = Schema['PendingRequest'];
 export type Decision = Schema['Decision'];
 export type Activity = Schema['Activity'];
-export declare class CodexError extends Error {
+export declare class SteerwickError extends Error {
     readonly status: number;
     readonly code?: string | undefined;
     readonly retryAfterSeconds?: number | undefined;
     constructor(status: number, message: string, code?: string | undefined, retryAfterSeconds?: number | undefined);
 }
-export declare class EventCursorExpiredError extends CodexError {
+export declare class EventCursorExpiredError extends SteerwickError {
     readonly after: number;
     constructor(message: string, after: number, code?: string);
 }
-export declare class CodexClient {
+export declare class SteerwickClient {
     readonly api: Client<paths>;
     constructor({ token, baseUrl }: {
         token: string;
@@ -335,3 +335,4 @@ export declare class CodexClient {
     /** Aborting the wait only stops observation. To stop Codex use cancelRun. */
     wait(id: string, signal?: AbortSignal): Promise<Run>;
 }
+export { SteerwickClient as CodexClient, SteerwickError as CodexError };

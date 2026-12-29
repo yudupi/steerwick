@@ -12,27 +12,37 @@ function integer(value, max, name, min = 1) {
   return Number(value)
 }
 
-export function resolvePaths(env = process.env, root = projectRoot) {
-  const home = join(homedir(), '.codex-headless')
-  const stateDir = resolve(env.HEADLESS_STATE_DIR ?? join(home, 'state'))
-  const workspace = resolve(env.HEADLESS_WORKSPACE ?? join(home, 'workspace'))
-  if (env.HEADLESS_STATE_DIR === '' || env.HEADLESS_WORKSPACE === '')
+// Saved conversations are tied to the physical workspace. Reuse existing
+// installations in place, without copying private state or rotating tokens.
+export function resolvePaths(input = process.env, root = projectRoot, userHome = homedir()) {
+  const current = join(userHome, '.steerwick')
+  const previous = join(userHome, '.codex-headless')
+  const installed = (dir) => existsSync(join(dir, 'state')) || existsSync(join(dir, 'workspace'))
+  const home = installed(previous) && !installed(current) ? previous : current
+  const env = { ...input }
+  for (const [key, value] of Object.entries(input)) {
+    if (key.startsWith('HEADLESS_')) env['STEERWICK_' + key.slice(9)] ??= value
+  }
+  const stateDir = resolve(env.STEERWICK_STATE_DIR ?? join(home, 'state'))
+  const workspace = resolve(env.STEERWICK_WORKSPACE ?? join(home, 'workspace'))
+  if (env.STEERWICK_STATE_DIR === '' || env.STEERWICK_WORKSPACE === '')
     throw Error('Empty state or workspace path.')
-  const sandbox = env.HEADLESS_SANDBOX ?? 'read-only'
-  if (!['read-only', 'workspace-write'].includes(sandbox)) throw Error('Unsupported HEADLESS_SANDBOX.')
+  const sandbox = env.STEERWICK_SANDBOX ?? 'read-only'
+  if (!['read-only', 'workspace-write'].includes(sandbox)) throw Error('Unsupported STEERWICK_SANDBOX.')
   return {
     root,
     stateDir,
     workspace,
     sandbox,
-    customWorkspace: env.HEADLESS_WORKSPACE !== undefined,
-    legacy: env.HEADLESS_STATE_DIR === undefined ? join(root, '.local') : null,
+    manualRequests: env.STEERWICK_MANUAL_REQUESTS === '1',
+    customWorkspace: env.STEERWICK_WORKSPACE !== undefined,
+    legacy: env.STEERWICK_STATE_DIR === undefined ? join(root, '.local') : null,
     logs: join(stateDir, 'logs'),
     port: integer(env.PORT ?? 8787, 65535, 'PORT'),
-    maxRunSeconds: integer(env.HEADLESS_MAX_RUN_SECONDS ?? 3600, 86400, 'HEADLESS_MAX_RUN_SECONDS'),
-    uploadSeconds: integer(env.HEADLESS_UPLOAD_SECONDS ?? 900, 86400, 'HEADLESS_UPLOAD_SECONDS'),
-    historyDays: integer(env.HEADLESS_HISTORY_DAYS ?? 30, 3650, 'HEADLESS_HISTORY_DAYS'),
-    logDays: integer(env.HEADLESS_LOG_DAYS ?? 0, 3650, 'HEADLESS_LOG_DAYS', 0),
+    maxRunSeconds: integer(env.STEERWICK_MAX_RUN_SECONDS ?? 3600, 86400, 'STEERWICK_MAX_RUN_SECONDS'),
+    uploadSeconds: integer(env.STEERWICK_UPLOAD_SECONDS ?? 900, 86400, 'STEERWICK_UPLOAD_SECONDS'),
+    historyDays: integer(env.STEERWICK_HISTORY_DAYS ?? 30, 3650, 'STEERWICK_HISTORY_DAYS'),
+    logDays: integer(env.STEERWICK_LOG_DAYS ?? 0, 3650, 'STEERWICK_LOG_DAYS', 0),
   }
 }
 

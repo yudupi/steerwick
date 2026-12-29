@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Steerwick compass">
+  <rect width="64" height="64" rx="17" fill="#0b213c"/>
+  <g fill="none" stroke-linecap="round" stroke-width="4">
+    <path d="M12 36A20 20 0 0 1 36 12" stroke="#52ead8"/>
+    <path d="M52 28A20 20 0 0 1 28 52" stroke="#b4d9ff"/>
+  </g>
+  <path d="M52 12 39 39 25 25Z" fill="#52ead8"/>
+  <path d="M12 52 25 25 39 39Z" fill="#fff"/>
+  <circle cx="32" cy="32" r="4" fill="#0b213c"/>
+</svg>

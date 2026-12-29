@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { CodexClient, EventCursorExpiredError } from 'codex-headless-client'
+import { SteerwickClient, EventCursorExpiredError } from 'steerwick-client'
 import { capabilities } from '../src/capabilities.js'
 import { readNotes, summarize } from '../examples/notes/index.js'
 
@@ -68,7 +68,7 @@ async function fixture(t, handler) {
     server.close()
   })
   const port = server.address().port
-  return { client: new CodexClient({ baseUrl: 'http://127.0.0.1:' + port, token }), requests, port }
+  return { client: new SteerwickClient({ baseUrl: 'http://127.0.0.1:' + port, token }), requests, port }
 }
 function events(...items) {
   return {
@@ -228,8 +228,8 @@ test('doctor and notes CLI use the local instance marker, display safe diagnosti
     ...process.env,
     npm_config_global_prefix: state,
     PORT: String(port),
-    HEADLESS_STATE_DIR: state,
-    CODEX_HEADLESS_TOKEN: token,
+    STEERWICK_STATE_DIR: state,
+    STEERWICK_TOKEN: token,
   }
   const run = (...args) => promisify(execFile)(process.execPath, args, { env, timeout: 10000 })
   const { stdout, stderr } = await run('scripts/doctor.js')

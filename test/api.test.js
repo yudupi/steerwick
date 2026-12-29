@@ -11,7 +11,7 @@ import { build } from '../src/http.js'
 import { ollamaModels, localLaunch } from '../src/ollama.js'
 import { Runs } from '../src/runs.js'
 import { codexEnvironment, verifyLogin } from '../src/codex.js'
-import { CodexClient } from 'codex-headless-client'
+import { SteerwickClient } from 'steerwick-client'
 
 class FakeCodex {
   calls = []
@@ -119,7 +119,7 @@ class FakeCodex {
   }
 }
 async function fixture(t, overrides = {}) {
-  const logs = mkdtempSync(join(tmpdir(), 'headless-'))
+  const logs = mkdtempSync(join(tmpdir(), 'steerwick-'))
   const connections = []
   const runs = new Runs({
     quotaIntervalMs: overrides.quotaIntervalMs,
@@ -149,7 +149,7 @@ async function fixture(t, overrides = {}) {
     connections,
     runs,
     logs,
-    client: new CodexClient({ baseUrl, token: options.token }),
+    client: new SteerwickClient({ baseUrl, token: options.token }),
   }
 }
 
@@ -954,7 +954,7 @@ test('shared remote reads, expiration without idle polling and persistent histor
       return limits(++count)
     },
   })
-  const other = new CodexClient({ baseUrl, token: 'local-test-token' })
+  const other = new SteerwickClient({ baseUrl, token: 'local-test-token' })
   const [a, b, c] = await Promise.all([
     client.getQuota(),
     other.getQuota({ refresh: true }),
@@ -1121,7 +1121,7 @@ test('JSON and multipart retry keys coalesce per client and compare content', as
     status: 400,
     code: 'INVALID_REQUEST',
   })
-  const other = new CodexClient({ baseUrl, token: access.create('other', ['runs:create']).token })
+  const other = new SteerwickClient({ baseUrl, token: access.create('other', ['runs:create']).token })
   assert.notEqual((await other.startRun(body, {}, key)).id, a.id)
   assert.notEqual((await client.startRun(body)).id, a.id)
   const upload = (text) =>
@@ -1147,7 +1147,7 @@ test('quota credentials cannot inspect runs or answer requests, revocation close
   const replies = request(connections[0], commandMethod, { command: 'echo test' })
   const pending = (await client.listRequests(r.id))[0]
   const app = access.create('dashboard')
-  const dashboard = new CodexClient({ baseUrl, token: app.token })
+  const dashboard = new SteerwickClient({ baseUrl, token: app.token })
   const stream = dashboard.streamQuota({ signal: AbortSignal.timeout(4000) })
   assert.equal((await stream.next()).value.type, 'quota.snapshot')
   for (const denied of [
@@ -1173,8 +1173,8 @@ test('scoped tokens never cross run, stream, upload or thread boundaries', async
     scopes.filter((s) => s !== 'requests:respond'),
   )
   const b = access.create('other', scopes)
-  const one = new CodexClient({ baseUrl, token: a.token }),
-    two = new CodexClient({ baseUrl, token: b.token })
+  const one = new SteerwickClient({ baseUrl, token: a.token }),
+    two = new SteerwickClient({ baseUrl, token: b.token })
   const file = await one.uploadFile('a.txt', new Blob(['hello']))
   const useFile = { prompt: 'notes', attachments: [{ uploadId: file.id }] }
   const r = await one.startRun({ ...useFile, persist: true, interaction: 'manual' })
@@ -1272,7 +1272,7 @@ test('backend account changes and missing identity cannot expose a previous quot
 test('an app granted review can approve only its own pending command once', async (t) => {
   const { access, baseUrl, connections, client } = await fixture(t, { manualRequests: true })
   const { token } = access.create('reviewer', ['runs:create', 'requests:read', 'requests:respond'])
-  const reviewer = new CodexClient({ baseUrl, token })
+  const reviewer = new SteerwickClient({ baseUrl, token })
   const { id } = await reviewer.startRun(manual)
   const responses = request(connections[0], commandMethod, { command: 'echo example' })
   const [pending] = await reviewer.listRequests(id)
@@ -1318,7 +1318,7 @@ test('Python SDK exercises every operation over the shared HTTP fixture', async 
     env: {
       ...process.env,
       PYTHONDONTWRITEBYTECODE: '1',
-      PYTHONPATH: process.env.HEADLESS_TEST_PYTHONPATH ?? 'python',
+      PYTHONPATH: process.env.STEERWICK_TEST_PYTHONPATH ?? 'python',
     },
     timeout: 20000,
   })
@@ -1336,11 +1336,11 @@ test('dashboard serves local assets and can read only aggregates across app clie
     assert.match(response.headers.get('content-security-policy'), /connect-src 'self'/)
     assert.doesNotMatch(await response.text(), /local-test-token|localStorage|sessionStorage|innerHTML/)
   }
-  const dashboard = new CodexClient({
+  const dashboard = new SteerwickClient({
     baseUrl,
     token: access.create('activity', ['monitor:read']).token,
   })
-  const quota = new CodexClient({ baseUrl, token: access.create('quota').token })
+  const quota = new SteerwickClient({ baseUrl, token: access.create('quota').token })
   await assert.rejects(quota.getMonitor(), { status: 403 })
   await assert.rejects(dashboard.getQuota(), { status: 403 })
   await assert.rejects(dashboard.listRuns(), { status: 403 })
@@ -1369,4 +1369,20 @@ test('dashboard serves local assets and can read only aggregates across app clie
   assert.equal(summary.providers[1].cancelled, 1)
   await client.deleteRun(run.id)
   assert.equal((await dashboard.getMonitor()).providers[0].completed, 0)
+})
+
+test('Steerwick serves branded local pages, contract and shared icon', async (t) => {
+  const { baseUrl } = await fixture(t)
+  for (const url of ['/dashboard', '/docs']) {
+    const html = await (await fetch(baseUrl + url)).text()
+    assert.match(html, /Steerwick/)
+    assert.match(html, /steerwick\.svg/)
+  }
+  const icon = await fetch(baseUrl + '/steerwick.svg')
+  assert.match(icon.headers.get('content-type'), /image\/svg\+xml/)
+  assert.match(await (await fetch(baseUrl + '/docs/steerwick.css')).text(), /masthead/)
+  assert.equal((await (await fetch(baseUrl + '/openapi.json')).json()).info.title, 'Steerwick')
+  const sdk = await import('steerwick-client')
+  assert.equal(sdk.CodexClient, sdk.SteerwickClient)
+  assert.equal(sdk.CodexError, sdk.SteerwickError)
 })

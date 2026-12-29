@@ -22,7 +22,7 @@ const runs = new Runs({
   historyDays,
   logDays,
   uploadSeconds,
-  manualRequests: process.env.HEADLESS_MANUAL_REQUESTS === '1',
+  manualRequests: paths.manualRequests,
   connect: (cwd, provider, model) => new Codex(cwd, provider, model, paths),
 })
 const instance = randomBytes(16).toString('hex')
@@ -32,7 +32,7 @@ const pidFile = join(stateDir, port + '.json')
 const temp = pidFile + '.' + instance
 writeFileSync(temp, JSON.stringify({ pid: process.pid, instance }), { mode: 0o600, flag: 'wx' })
 renameSync(temp, pidFile)
-console.log('Codex Headless  ' + url + '/docs  ' + sandbox + '  ' + workspace + '  CLI ' + cliPath)
+console.log('Steerwick  ' + url + '/docs  ' + sandbox + '  ' + workspace + '  CLI ' + cliPath)
 for (const signal of ['SIGTERM', 'SIGINT'])
   process.once(signal, async () => {
     runs.close()

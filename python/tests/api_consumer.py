@@ -1,9 +1,9 @@
 """Run only from the local Node fixture with synthetic workers and a temporary database."""
 import sys
 from contextlib import closing
-from codex_headless import CodexClient, CodexError, schema
+from steerwick import SteerwickClient, SteerwickError, schema
 
-client = CodexClient("local-test-token", sys.argv[1], timeout=5)
+client = SteerwickClient("local-test-token", sys.argv[1], timeout=5)
 assert client.health()["status"] == "ok"
 assert client.get_monitor()["serverVersion"] == schema.VERSION
 assert client.get_capabilities()["providers"]["ollama"]["ready"]
@@ -41,7 +41,7 @@ assert client.start_run_with_files(options, files, idempotency_key="second")["id
 try:
     client.start_run_with_files(options, [("a.md", b"changed")], idempotency_key="second")
     raise AssertionError("Expected a conflict")
-except CodexError as exc:
+except SteerwickError as exc:
     assert (exc.status, exc.code) == (409, "IDEMPOTENCY_CONFLICT")
 assert len(client.list_runs()) == 1
 assert client.cancel_run(local["id"])["status"] == "cancelled"

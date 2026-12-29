@@ -11,9 +11,9 @@ import zipfile
 root = Path(__file__).resolve().parents[1]
 source = root / "python"
 version = json.loads((root / "package.json").read_text())["version"]
-dist = "codex_headless_client-" + version
+dist = "steerwick_client-" + version
 metadata = dist + ".dist-info/"
-package = "codex_headless/"
+package = "steerwick/"
 expected = {package + name for name in ("__init__.py", "client.py", "schema.py", "py.typed")}
 expected.update(metadata + name for name in ("licenses/LICENSE", "METADATA", "WHEEL", "RECORD", "top_level.txt"))
 with tempfile.TemporaryDirectory() as temp:
@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory() as temp:
                     "--target", str(target), str(wheel)], check=True)
     subprocess.run(["node", "--test", "--test-name-pattern=Python SDK", "test/api.test.js"],
                    cwd=root, env=dict(os.environ, PYTHON=sys.executable,
-                                      HEADLESS_TEST_PYTHONPATH=str(target)), check=True)
+                                      STEERWICK_TEST_PYTHONPATH=str(target)), check=True)
     (root / "release").mkdir(exist_ok=True)
     shutil.copyfile(wheel, root / "release" / wheel.name)
     print("Verified installed Python SDK", wheel.name)

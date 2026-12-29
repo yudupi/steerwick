@@ -51,7 +51,7 @@ if (process.argv[2]!=='app-server'||process.argv[3]!=='--stdio')process.exit(2)
 require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
  const {id,method}=JSON.parse(line)
  if(id==null)return
- const result=method==='initialize'?{userAgent:'codex_headless/${version} test'}:{account:{type:'chatgpt'}}
+ const result=method==='initialize'?{userAgent:'steerwick/${version} test'}:{account:{type:'chatgpt'}}
  console.log(JSON.stringify({id,result}))
 })
 `,

@@ -43,7 +43,7 @@ export function codexEnvironment(env) {
 // A unique profile avoids merging a similarly named user profile. Keep the
 // filesystem limited to platform essentials and the single runtime workspace.
 export function permissionProfile({ workspace, stateDir, root, sandbox }) {
-  const id = 'headless_' + randomBytes(10).toString('hex')
+  const id = 'steerwick_' + randomBytes(10).toString('hex')
   const codexHome = resolve(process.env.CODEX_HOME ?? join(homedir(), '.codex'))
   const paths = [stateDir, join(root, '.local'), join(root, 'logs'), join(codexHome, 'auth.json')]
   const deny = paths.map((path) => JSON.stringify(path) + '="deny"').join(',')
@@ -207,7 +207,7 @@ export class Codex {
       ...(experimental || this.profile
         ? { capabilities: { experimentalApi: true, requiredHumanApproval: manual } }
         : {}),
-      clientInfo: { name: 'codex_headless', version: '1.8.0' },
+      clientInfo: { name: 'steerwick', version: '1.8.0' },
     })
     this.version = info.userAgent?.split(' ')[0]?.split('/')[1] ?? 'unknown'
     this.child.stdin.write('{"method":"initialized","params":{}}\n')

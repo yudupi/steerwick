@@ -1,5 +1,5 @@
 {
-  "name": "codex-headless-client",
+  "name": "steerwick-client",
   "version": "1.8.0",
   "type": "module",
   "main": "./dist/index.js",
@@ -19,5 +19,12 @@
   "license": "MIT",
   "engines": {
     "node": ">=22.19.0"
-  }
+  },
+  "description": "Steerwick TypeScript SDK for local agent runs, approvals and streaming",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yudupi/steerwick.git",
+    "directory": "sdk"
+  },
+  "homepage": "https://github.com/yudupi/steerwick#readme"
 }

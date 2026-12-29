@@ -1,10 +1,12 @@
 import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { strict as assert } from 'node:assert'
+import { createHash } from 'node:crypto'
 import { zipSync, unzipSync } from 'fflate'
 import manifest from '../package.json' with { type: 'json' }
 import './notices.js'
 
 // A new file requires an explicit release decision. Never walk the checkout.
+const platformDiagram = 'docs/steerwick-platform.png'
 const files = [
   '.gitignore',
   '.prettierrc',
@@ -19,6 +21,7 @@ const files = [
   'docs/developer-guide.md',
   'docs/first-app.md',
   'docs/architecture.md',
+  platformDiagram,
   'dashboard/index.html',
   'dashboard/steerwick.svg',
   'dashboard/swagger.css',
@@ -92,6 +95,15 @@ const files = [
 ]
 
 export function check(path, bytes) {
+  // Only the reviewed diagram may contain binary data. Recheck its metadata before updating this hash.
+  if (path === platformDiagram) {
+    assert.equal(
+      createHash('sha256').update(bytes).digest('base64'),
+      '6TfVHjHF42jWGdf47FEbiipYIuKGZpWLcKTcd8Fs4bw=',
+      'Review the changed platform diagram before packaging',
+    )
+    return
+  }
   const text = Buffer.from(bytes).toString('utf8')
   const privateData =
     /(?:\/(?:Users|home)\/[^/\s]+\/|(?:sw|ch)_[a-f\d-]{36}\.[a-f\d]{64}|\bsk-[\w-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|\bBearer\s+[a-zA-Z0-9._-]{32,}|\b[a-f0-9]{64}\b|SQLite format [3]|\x00)/

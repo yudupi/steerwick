@@ -1,6 +1,6 @@
 # Steerwick architecture · Local AI Agent Platform
 
-[Quickstart](../README.md#quickstart) · [First app](first-app.md) · [Security](../SECURITY.md) · [Developer guide](developer-guide.md)
+[Quickstart](../README.md#quickstart) · [Platform overview](steerwick-platform.png) · [First app](first-app.md) · [Security](../SECURITY.md) · [Developer guide](developer-guide.md)
 
 Steerwick connects personal applications to the Codex agent runtime. One installation manages API access, workspaces, active turns and monitoring for trusted apps on the same computer. Each active run has its own Codex app-server process.
 

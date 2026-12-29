@@ -14,9 +14,9 @@ Choose **OpenAI** through the official Codex CLI and your eligible ChatGPT plan,
 
 [Quickstart](#quickstart) · [Developer guide](docs/developer-guide.md) · [Architecture](docs/architecture.md) · [First app](docs/first-app.md) · [API reference](#api) · [Python](python/README.md) · [TypeScript](sdk/README.md) · [Dashboard](#local-monitoring-dashboard)
 
-![Personal apps connect through the Steerwick API and SDKs to manage runs, approvals, permissions and monitoring. Codex connects to OpenAI or local Ollama models.](docs/steerwick-platform.png)
+![Personal apps connect through the Steerwick API and SDKs to manage runs, approvals, permissions and monitoring. Codex connects to OpenAI or local Ollama models.](docs/steerwick-platform.svg)
 
-[View the full-size platform diagram](docs/steerwick-platform.png) · [Follow a run from request to response](docs/architecture.md#a-run-from-request-to-response)
+[View the full-size platform diagram](docs/steerwick-platform.svg) · [Follow a run from request to response](docs/architecture.md#a-run-from-request-to-response)
 
 ## Why use Steerwick?
 

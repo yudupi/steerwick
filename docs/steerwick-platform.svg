@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="596" viewBox="0 0 960 596"
+     role="img" aria-labelledby="title summary">
+  <title id="title">Steerwick · Local AI Agent Platform</title>
+  <desc id="summary">Personal apps use the REST API or SDKs. Steerwick manages runs, approvals,
+    workspace access and monitoring. The Codex CLI runs the agent with OpenAI through a
+    ChatGPT plan or with a local model through Ollama.</desc>
+  <defs>
+    <linearGradient id="brand" x2="100%" y2="0%">
+      <stop stop-color="#0b213c"/>
+      <stop offset="1" stop-color="#103e52"/>
+    </linearGradient>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; font-size: 18px; fill: #314963 }
+      .label { font-size: 19px; font-weight: 600; fill: #102b46 }
+      .heading { font-size: 21px; font-weight: 650; fill: #102b46 }
+      .surface { fill: #fff; stroke: #b9cede; stroke-width: 1.5 }
+      .blue { fill: #eff6ff; stroke: #bed6f0; stroke-width: 1.5 }
+      .mint { fill: #e9faf6; stroke: #a1ddd5; stroke-width: 1.5 }
+      .strip { fill: #e9f8f7 }
+      .rule { stroke: #c5d9e3; stroke-width: 1.5 }
+      .icon { fill: none; stroke: #1063a9; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }
+      .teal { stroke: #077d75 }
+      .flow { fill: none; stroke: #438497; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round }
+      @media (prefers-color-scheme: dark) {
+        text { fill: #c4d7e9 }
+        .label, .heading { fill: #f0f7fe }
+        .surface { fill: #142a40; stroke: #42617c }
+        .blue { fill: #162e49; stroke: #3b6187 }
+        .mint { fill: #103638; stroke: #33766e }
+        .strip { fill: #123c46 }
+        .rule { stroke: #38566c }
+        .icon { stroke: #8fcdff }
+        .teal { stroke: #5ee4d0 }
+        .flow { stroke: #78b9c8 }
+      }
+    </style>
+  </defs>
+
+  <!-- Personal apps -->
+  <g class="blue">
+    <rect x="1" y="1" width="226" height="62" rx="13"/>
+    <rect x="245" y="1" width="226" height="62" rx="13"/>
+    <rect x="489" y="1" width="226" height="62" rx="13"/>
+    <rect x="733" y="1" width="226" height="62" rx="13"/>
+  </g>
+  <g class="icon">
+    <rect x="25" y="20" width="28" height="19" rx="3"/>
+    <path d="M39 39v6m-8 0h16"/>
+    <rect x="267" y="20" width="28" height="24" rx="3"/>
+    <path d="M267 27h28m-23-3.5h.2m4 0h.2"/>
+    <path d="M530 17l-16 18h10l-2 12 16-19h-10Z"/>
+    <path d="M769 20q1 11 12 12-11 1-12 12-1-11-12-12 11-1 12-12Zm12-3v8m-4-4h8"/>
+  </g>
+  <g>
+    <text class="label" x="68" y="39">Desktop apps</text>
+    <text class="label" x="309" y="39">Local web apps</text>
+    <text class="label" x="552" y="39">Automations</text>
+    <text class="label" x="796" y="39">AI assistants</text>
+  </g>
+  <path class="flow" d="M114 64v8q0 10 10 10h712q10 0 10-10v-8M358 64v18m244-18v18M480 82v17m-6-6 6 6 6-6"/>
+
+  <!-- Steerwick and its developer interfaces -->
+  <rect class="surface" x="1" y="105" width="958" height="310" rx="18"/>
+  <path fill="url(#brand)" d="M1 123q0-18 18-18h922q18 0 18 18v50H1Z"/>
+  <g transform="translate(233 115) scale(.75)">
+    <path d="M12 36A20 20 0 0 1 36 12" fill="none" stroke="#52ead8" stroke-width="4" stroke-linecap="round"/>
+    <path d="M52 28A20 20 0 0 1 28 52" fill="none" stroke="#b4d9ff" stroke-width="4" stroke-linecap="round"/>
+    <path d="M52 12 39 39 25 25Z" fill="#52ead8"/>
+    <path d="M12 52 25 25 39 39Z" fill="#fff"/>
+    <circle cx="32" cy="32" r="4" fill="#0b213c"/>
+  </g>
+  <text x="292" y="149" style="font-size:30px;font-weight:700;fill:#fff">Steerwick</text>
+  <path stroke="#5c8a9d" stroke-width="1.5" d="M460 125v28"/>
+  <text x="482" y="147" style="font-size:23px;font-weight:500;fill:#9bf2e8">Local AI Agent Platform</text>
+
+  <rect class="strip" x="2" y="173" width="956" height="54"/>
+  <g text-anchor="middle">
+    <text class="label" x="114" y="207">REST API</text>
+    <text class="label" x="358" y="207">TypeScript SDK</text>
+    <text class="label" x="602" y="207">Python SDK</text>
+    <text class="label" x="846" y="207">OpenAPI &amp; Swagger</text>
+  </g>
+  <path class="rule" d="M236 189v22m244-22v22m244-22v22M2 227h956M320 253v135m320-135v135"/>
+
+  <!-- Controls available to each application -->
+  <g class="icon teal">
+    <path d="M33 261h25m-25 9h25m-25 9h25"/>
+    <g class="surface" style="stroke:inherit;stroke-width:2">
+      <circle cx="40" cy="261" r="3"/>
+      <circle cx="51" cy="270" r="3"/>
+      <circle cx="43" cy="279" r="3"/>
+    </g>
+    <path d="m365 256 12 5v7q0 10-12 16-12-6-12-16v-7Zm-5 13 4 4 7-8"/>
+    <path d="M671 271h6l4-11 7 20 4-9h6"/>
+  </g>
+  <text class="heading" x="71" y="277">Run controls</text>
+  <text class="heading" x="391" y="277">App permissions</text>
+  <text class="heading" x="711" y="277">Monitoring</text>
+  <g>
+    <text x="32" y="318">Start, steer and cancel runs</text>
+    <text x="32" y="350">Review proposed actions</text>
+    <text x="32" y="382">Attach files and resume chats</text>
+    <text x="352" y="318">Scoped access tokens</text>
+    <text x="352" y="350">Per-app workspaces</text>
+    <text x="352" y="382">Sandbox policies</text>
+    <text x="672" y="318">Live events</text>
+    <text x="672" y="350">Activity dashboard</text>
+    <text x="672" y="382">Usage and quota history</text>
+  </g>
+
+  <!-- One runtime, two inference paths -->
+  <path class="flow" d="M480 416v24m-6-6 6 6 6-6"/>
+  <rect class="surface" x="285" y="446" width="390" height="48" rx="12"/>
+  <path class="icon teal" d="m347 463 7 7-7 7m10 0h9"/>
+  <text class="label" x="382" y="477">Codex CLI and app-server</text>
+  <path class="flow" d="M480 495v15M235 527v-7q0-10 10-10h470q10 0 10 10v7m-6-6 6 6 6-6M229 521l6 6 6-6"/>
+  <rect class="blue" x="1" y="533" width="468" height="62" rx="13"/>
+  <rect class="mint" x="491" y="533" width="468" height="62" rx="13"/>
+  <path class="icon" d="M63 575H46a8 8 0 0 1-1-16 11 11 0 0 1 21 2 7 7 0 0 1-3 14Z"/>
+  <text class="heading" x="88" y="571">OpenAI</text>
+  <text x="188" y="571">Cloud via your ChatGPT plan</text>
+  <g class="icon teal">
+    <rect x="534" y="553" width="22" height="22" rx="4"/>
+    <rect x="540" y="559" width="10" height="10" rx="1"/>
+    <path d="M540 549v4m10-4v4m-10 22v4m10-4v4m-20-10h4m-4-10h4m22 10h4m-4-10h4"/>
+  </g>
+  <text class="heading" x="577" y="571">Ollama</text>
+  <text x="672" y="571">Local models on your device</text>
+</svg>

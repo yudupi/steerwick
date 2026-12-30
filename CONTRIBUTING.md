@@ -2,6 +2,14 @@
 
 Keep the default installation useful for one person on one computer. Preserve CLI-managed authentication, explicit providers, loopback binding, non-interactive runs and the read-only default. Use synthetic fixtures. See [security reporting](SECURITY.md) for sensitive issues.
 
+## Submit changes from a fork
+
+1. Fork [Steerwick](https://github.com/yudupi/steerwick) and create a working branch in your fork. The upstream repository reserves `main` for reviewed changes and blocks new branches.
+2. Run the checks below. Open a pull request from your fork to `yudupi/steerwick:main`. Explain what changed, how you tested it and any effect on permissions, data retention or provider behavior.
+3. Wait for CI and approval from [@yudupi](https://github.com/yudupi), the [code owner](.github/CODEOWNERS) for every path. Keep your branch current with `main`. New reviewable commits require fresh approval.
+
+For a security issue, [report it privately](SECURITY.md#reporting) before sharing details or opening a public pull request.
+
 ## Build and verify on macOS
 
 Use Node.js 22.19 or newer and npm, plus Python 3.9+ for the SDK tests. Use a separate Python 3.12 virtual environment for packaging. CI runs the following steps on Node 22, 24 and 26. The test suite uses temporary private state, loopback HTTP and simulated providers. It needs no personal Codex login or provider credentials.

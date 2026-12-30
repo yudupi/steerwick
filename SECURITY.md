@@ -17,4 +17,4 @@ Create a dedicated app token with only `monitor:read` and/or `quota:read`. Aggre
 
 ## Reporting
 
-Use the repository's private vulnerability reporting option under **Security** when available. If unavailable, request a private contact from the maintainer without disclosing the issue in public. Include the affected version, Node and CLI versions, operating system, impact and a minimal reproduction using synthetic data. Never send credentials, personal prompts, private files or a copy of the state directory. Please coordinate disclosure with the maintainer.
+Use [Report a vulnerability](https://github.com/yudupi/steerwick/security/advisories/new) under **Security** to submit a private report to the maintainer. If unavailable, request a private contact from the maintainer without disclosing the issue in public. Include the affected version, Node and CLI versions, operating system, impact and a minimal reproduction using synthetic data. Never send credentials, personal prompts, private files or a copy of the state directory. Please coordinate disclosure with the maintainer.

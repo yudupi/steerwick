@@ -9,6 +9,7 @@ const files = [
   '.gitignore',
   '.gitleaks.toml',
   '.prettierrc',
+  '.github/CODEOWNERS',
   '.github/workflows/ci.yml',
   'package.json',
   'package-lock.json',

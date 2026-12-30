@@ -77,6 +77,8 @@ export async function capabilities(runs, policy = { sandbox: runs.sandbox }) {
       uploads: true,
       quota: true,
       persistence: true,
+      conversations: true,
+      transcripts: runs.conversations?.transcripts ?? false,
       idempotency: true,
     },
   }

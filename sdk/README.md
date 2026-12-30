@@ -33,6 +33,62 @@ If your app has `runs:steer` or `runs:cancel`, while the turn is active call `cl
 
 Use `listEvents(id, { after, limit })` for pages and `listRuns()` to find recent IDs. The raw OpenAPI client is available as `client.api`. Additional operations below require their own scopes. Keep one scoped credential per app and grant only the operations it needs.
 
+## Conversations in v1.10.0
+
+Give a chat backend `conversations:read,conversations:write,runs:create,runs:read`. Add `runs:steer` or `runs:cancel` for live controls. Save **one conversation ID** to reopen the chat with the same token. Each prompt starts a run on the saved Codex thread. Create a separate chat for each provider. Choosing `openai` uses your eligible Codex login and plan allowance. The following example uses a selectable local Ollama model.
+
+```ts
+import { SteerwickClient } from 'steerwick-client'
+
+const token = process.env.STEERWICK_TOKEN
+if (!token) throw new Error('Set STEERWICK_TOKEN')
+const client = new SteerwickClient({ token })
+const chat = await client.createConversation({
+  title: 'Garden', provider: 'ollama', persist: true, historyMode: 'transcript',
+})
+console.log('Save this conversation ID', chat.id)
+for (const prompt of ['My garden gets four hours of sun.', 'Which herbs would thrive there?']) {
+  const run = await chat.send(prompt, { timeoutMs: 90000 })
+  if (run.status !== 'completed') throw new Error(run.id + ' ' + run.status)
+  if ('threadId' in run) console.log(run.output)
+}
+
+const reopened = await client.getConversation(chat.id)
+const page = await reopened.messages({ limit: 20 })
+for (const entry of page.messages) console.log(entry.kind, entry.text ?? '[unavailable]')
+```
+
+`persist: true` explicitly permits saved native context. Codex may retain prompts, files and replies. `historyMode: 'transcript'` opts into separate local storage of visible text. Omit it for metadata only. Check `contentAvailable`, `truncated` and `hasGaps` before rendering history. Browse chats with `client.listConversations({ provider: 'ollama' })` and use `nextCursor` as `cursor`. Load previous messages with `chat.messages({ older: page.olderCursor })` when the cursor is non-null.
+
+### Interactive turns
+
+Use `startMessage` to get the run ID immediately. Keep that ID for streaming, steering, review and cancellation. This example continues the chat above.
+
+```ts
+const input = { prompt: 'Make a planting plan.', expectedRevision: reopened.info.revision }
+const key = crypto.randomUUID()
+const started = await reopened.startMessage(input, {
+  idempotencyKey: key,
+  files: [new File(['Two pots, each 20 cm wide.'], 'pots.txt')],
+})
+for await (const event of reopened.stream(started.runId)) {
+  if (event.type === 'message.delta' && event.text) process.stdout.write(event.text)
+}
+const final = await client.getRun(started.runId)
+await reopened.refresh()
+console.log(final.status, reopened.info.state)
+```
+
+While the turn is active, an input handler can call `await reopened.steer(started.runId, 'Prefer basil.')` or `await client.steerRun(started.runId, 'Prefer basil.')`. Choose one route per instruction. A stale steer cannot target the next turn. Use `client.cancelRun(started.runId)` to stop, and the [manual review](#manual-review) methods to resolve requests. Use a separate task for those controls while streaming. An event cursor belongs to a single run.
+
+- `send` waits for completion, pending input or a caller deadline, returning the current `RunResponse`. Without `runs:read` it returns the receipt immediately. A wait deadline leaves the run active. Check its ID and status before continuing.
+- `startMessage` returns a `MessageResponse` with `messageId`, `conversationId`, `runId`, `status` and `run`. Both methods accept a prompt string or `SendMessage` settings. Omit `previousRunId` on managed chats. Direct methods include `client.startMessage(id, body, options)`, `listMessages`, `steerConversation` and `streamConversation`.
+- The handle supplies its last observed revision. `send` refreshes it on terminal completion with read access. Call `refresh()` after interactive work or a revision conflict. Inspect the changes before submitting again. A busy chat rejects a second prompt with 409.
+- Creates and sends generate a fresh retry key by default. To recover across restarts, save your own key and original input, including revision and file bytes, before submission. For up to 24 hours, retry the identical request using the same `idempotencyKey` option. Never automatically repeat steering, approval or cancellation.
+- Rename with `await chat.update({ title: 'Herbs' })`. Switching to `historyMode: 'metadata'` purges saved display text. To delete the idle chat and its managed runs, use `await chat.delete({ deleteLogs: true })` with `conversations:delete,runs:delete`. Check `logFailures` and `notice`. Native Codex history stays separate.
+
+See the [Conversations walkthrough](../docs/conversations.md) for HTTP examples, account checks and recovery, and the [architecture guide](../docs/architecture.md#conversations-runs-and-threads) for how threads relate to messages and runs.
+
 ## App permissions and run overrides
 
 Use `getAccess()` with `discovery:read` to check the active token without contacting a provider. The SDK exports `Access`, `Sandbox`, `Start` and `Run` types. The example assumes the client above, `runs:create` and `runs:read` scopes, a local Ollama model and a `drafts` folder under the app workspace.

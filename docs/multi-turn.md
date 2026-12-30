@@ -1,8 +1,10 @@
-# Build a multi-turn chat with OpenAI or Ollama
+# Continue a standalone run with OpenAI or Ollama
 
 [Quickstart](../README.md#quickstart) · [Swagger and REST](#swagger-and-rest) · [Python](#python-sdk) · [TypeScript](#typescript-sdk) · [Resume after restart](#resume-after-restart)
 
-In Steerwick v1.9.0, **one run is one turn, and one saved Codex thread is one conversation**. Both OpenAI and Ollama support native continuation. Your app sends only the new prompt and the latest run ID. Steerwick uses Codex `thread/start` for the first message, then `thread/resume` and `turn/start` for follow-ups. You can keep a transcript for display without sending it back to the model.
+**Building a new chat app?** The [Conversations API](conversations.md) manages continuation, chat preferences and optional transcripts for you. This guide covers the lower-level **Runs API** for apps that manage their own conversation state. Existing v1.9.0 clients can keep using this flow. A run already linked to a managed conversation must continue through that chat's messages endpoint.
+
+Both OpenAI and Ollama support native continuation. Your app sends only the new prompt and the latest run ID. Steerwick uses Codex `thread/start` for the first message, then `thread/resume` and `turn/start` for follow-ups. You can keep a transcript for display without sending it back to the model. [See the data model](architecture.md#conversations-runs-and-threads).
 
 Imagine a personal assistant for a book club. Tell it the club name, headcount and budget. Change the headcount in a second message. Ask for the cost per person in a third. The answer needs facts from both previous turns.
 
@@ -151,4 +153,4 @@ Steerwick retains minimal metadata in `<state>/runs.sqlite` for 30 days by defau
 | `400` | The first turn must have been saved. Omit `persist: false` and keep the original provider. |
 | `403` | Check grants, workspace access and the original OpenAI account if applicable. |
 | `404` | Verify the app token and run ID. The record may have expired or been deleted. |
-| `409` | Check for an active turn, a newer run or a workspace change. Using an older ID cannot fork the conversation. |
+| `409` | Check for an active turn, a newer run or a workspace change. Using an older ID cannot fork the conversation. For `CONVERSATION_MANAGED`, use the [conversation ID](conversations.md#swagger-and-rest). |

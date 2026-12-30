@@ -16,6 +16,8 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import SwaggerParser from '@apidevtools/swagger-parser'
+import Ajv2020 from 'ajv/dist/2020.js'
+import contract from '../openapi.json' with { type: 'json' }
 import { build } from '../src/http.js'
 import { ollamaModels, localLaunch } from '../src/ollama.js'
 import { Runs } from '../src/runs.js'
@@ -139,6 +141,7 @@ async function fixture(t, overrides = {}) {
   const runs = new Runs({
     quotaIntervalMs: overrides.quotaIntervalMs,
     manualRequests: overrides.manualRequests ?? false,
+    transcripts: overrides.transcripts,
     workspace: overrides.workspace ?? process.cwd(),
     workspaceRoots: overrides.workspaceRoots,
     sandbox: overrides.sandbox ?? 'read-only',
@@ -1704,3 +1707,365 @@ for (const provider of ['openai', 'ollama'])
       assert.equal(last.workspace, drafts)
     },
   )
+
+// Exercise the public HTTP contract independently of either SDK.
+const responseSchemas = new Ajv2020({ strict: false, validateFormats: false })
+responseSchemas.addSchema({ components: contract.components }, 'responses')
+function chatHttp(baseUrl, token) {
+  return async function call(method, path, status, body, key) {
+    const headers = { authorization: 'Bearer ' + token }
+    if (key) headers['Idempotency-Key'] = key
+    if (body && !(body instanceof FormData)) {
+      headers['content-type'] = 'application/json'
+      body = JSON.stringify(body)
+    }
+    const response = await fetch(baseUrl + '/v1/conversations' + path, {
+      method,
+      headers,
+      body,
+      signal: AbortSignal.timeout(5000),
+    })
+    const result = await response.json()
+    assert.equal(response.status, status, method + ' ' + path + ' ' + JSON.stringify(result))
+    const route = '/v1/conversations' + path.split('?')[0].replace(/^\/[^/]+/, '/{id}')
+    const { responses } = contract.paths[route][method.toLowerCase()]
+    const schema = (responses[status] ?? responses.default).content['application/json'].schema
+    const valid = responseSchemas.validate('responses' + schema.$ref, result)
+    assert.ok(valid, route + ': ' + responseSchemas.errorsText())
+    return result
+  }
+}
+
+for (const provider of ['openai', 'ollama']) {
+  test('Conversations Swagger examples start and resume one ' + provider + ' thread', async (t) => {
+    const { baseUrl, access, connections } = await fixture(t, { localModels, early: true })
+    const { token } = access.create('chat', scopes)
+    const call = chatHttp(baseUrl, token)
+    const spec = JSON.parse(readFileSync('openapi.json', 'utf8'))
+    const examples = (path) =>
+      spec.paths['/v1/conversations' + path].post.requestBody.content['application/json'].examples
+    const create = examples('')[provider].value
+    const { id, state, revision } = await call('POST', '', 201, create, 'create')
+    assert.equal(state, 'empty')
+    assert.equal(revision, 1)
+    assert.equal((await call('POST', '', 201, create, 'create')).id, id)
+    assert.equal(connections.length, 0)
+    const chat = '/' + id
+    const send = chat + '/messages?waitSeconds=2'
+    const prompts = examples('/{id}/messages')
+    const first = await call('POST', send, 200, prompts.design.value, 'first')
+    const second = await call('POST', send, 200, prompts.schema.value, 'second')
+    assert.equal(first.run.ordinal, 1)
+    assert.equal(second.run.ordinal, 2)
+    assert.equal(second.run.previousRunId, first.runId)
+    assert.equal(second.run.conversationId, id)
+    assert.equal(second.status, 'completed')
+    assert.equal(second.run.provider, provider)
+    assert.equal(second.run.threadId, first.run.threadId)
+    assert.equal((await call('GET', chat, 200)).latestRunId, second.runId)
+    const calls = connections.flatMap((rpc) => rpc.calls)
+    assert.deepEqual(
+      calls.filter((c) => c.method.startsWith('thread/')).map((c) => c.method),
+      ['thread/start', 'thread/resume'],
+    )
+    const lastPrompt = calls.filter((c) => c.method === 'turn/start').at(-1).params.input
+    assert.equal(lastPrompt.length, 1)
+    assert.equal(lastPrompt[0].text, prompts.schema.value.prompt)
+    if (provider === 'ollama') assert.ok(!calls.some((c) => c.method.startsWith('account/')))
+  })
+}
+
+test('conversation grants are cumulative and sender-only retries cannot disclose output', async (t) => {
+  const { baseUrl, access, connections } = await fixture(t, { early: true })
+  const app = (...grants) => chatHttp(baseUrl, access.create('test', grants).token)
+  const sendOnly = app('conversations:write', 'runs:create')
+  const newChat = { persist: true, historyMode: 'transcript' }
+  const id = '/' + (await sendOnly('POST', '', 201, newChat)).id
+  const messages = id + '/messages'
+  const body = {
+    prompt: 'protected',
+    outputSchema: {
+      type: 'object',
+      properties: { x: { type: 'string' } },
+      required: ['x'],
+      additionalProperties: false,
+    },
+  }
+  const result = await sendOnly('POST', messages + '?waitSeconds=2', 200, body, 'one')
+  assertReceipt(result.run, 'completed')
+  assert.doesNotMatch(JSON.stringify(result), /synthetic|protected|threadId|result|output/)
+  assert.deepEqual(await sendOnly('POST', messages + '?waitSeconds=2', 200, body, 'one'), result)
+  assert.equal(
+    connections.flatMap((rpc) => rpc.calls).filter((c) => c.method === 'turn/start').length,
+    1,
+  )
+  await sendOnly('GET', id, 403)
+  for (const grant of ['runs:create', 'conversations:write'])
+    await app(grant)('POST', messages, 403, body)
+  for (const grant of ['runs:read', 'conversations:read']) {
+    await app(grant)('GET', messages, 403)
+    await app(grant)('GET', id + '/stream?runId=' + result.runId, 403)
+  }
+  for (const grant of ['runs:steer', 'conversations:read'])
+    await app(grant)('POST', id + '/steer', 403, { expectedRunId: result.runId, message: 'ignore' })
+  for (const grant of ['runs:delete', 'conversations:delete'])
+    await app(grant)('DELETE', id + '?expectedRevision=1', 403)
+  const other = app(...scopes)
+  assert.deepEqual((await other('GET', '', 200)).conversations, [])
+  for (const path of [id, messages, id + '/stream?runId=' + result.runId]) await other('GET', path, 404)
+  await other('POST', messages, 404, body)
+  await other('POST', id + '/steer', 404, { expectedRunId: result.runId, message: 'ignore' })
+  await other('DELETE', id + '?expectedRevision=1', 404)
+})
+
+test('conversation JSON and multipart share strict validation and content-aware retry keys', async (t) => {
+  const { baseUrl, access, connections } = await fixture(t, { localModels, early: true })
+  const { token } = access.create('chat', scopes)
+  const call = chatHttp(baseUrl, token)
+  for (const invalid of [
+    {},
+    { persist: false },
+    { persist: 'true' },
+    { persist: true, title: ' ' },
+    { persist: true, threadId: 'external' },
+  ])
+    await call('POST', '', 400, invalid)
+  const chat =
+    '/' +
+    (
+      await call('POST', '', 201, {
+        persist: true,
+        provider: 'ollama',
+        contextWindow: 32768,
+        historyMode: 'transcript',
+      })
+    ).id
+  const send = chat + '/messages?waitSeconds=2'
+  function parts(options, text = 'secret upload') {
+    const form = new FormData()
+    form.append('prompt', 'Summarize the attachments')
+    form.append('files', new File([text], 'attachment.md'))
+    form.append('files', new File(['other upload'], 'second.txt'))
+    form.append('options', JSON.stringify(options))
+    return form
+  }
+  for (const field of ['provider', 'persist', 'previousRunId', 'threadId', 'workspace', 'owner']) {
+    await call('POST', send, 400, { prompt: 'bad', [field]: 'injected' })
+    await call('POST', send, 400, parts({ [field]: 'injected' }))
+  }
+  assert.equal(connections.length, 0)
+  const options = { expectedRevision: 1, contextWindow: 8192, skills: ['demo'] }
+  const result = await call('POST', send, 200, parts(options), 'upload')
+  assert.equal(result.run.contextWindow, 8192)
+  const input = connections[0].calls.find((c) => c.method === 'turn/start').params.input
+  assert.equal(input[1].type, 'skill')
+  assert.match(input[2].text, /secret upload/)
+  assert.match(input[3].text, /other upload/)
+  assert.equal((await call('POST', send, 200, parts(options), 'upload')).runId, result.runId)
+  await call('POST', send, 409, parts(options, 'changed'), 'upload')
+  assert.equal(connections.length, 1)
+  const next = await call('POST', send, 200, { prompt: 'Follow up' })
+  assert.equal(next.run.contextWindow, 32768)
+  const page = await call('GET', chat + '/messages', 200)
+  assert.doesNotMatch(JSON.stringify(page), /secret upload|other upload|attachment\.md/)
+})
+
+test('conversation streaming stays pinned, both steering paths share one transcript and approvals stay private', async (t) => {
+  const { baseUrl, access, connections } = await fixture(t, { localModels, manualRequests: true })
+  const { token } = access.create('chat', scopes)
+  const call = chatHttp(baseUrl, token)
+  const client = new SteerwickClient({ baseUrl, token })
+  const chat =
+    '/' +
+    (await call('POST', '', 201, { persist: true, provider: 'ollama', historyMode: 'transcript' })).id
+  const { runId, messageId } = await call('POST', chat + '/messages', 202, manual)
+  const rpc = connections[0]
+  const stream = await fetch(
+    baseUrl + '/v1/conversations' + chat + '/stream?runId=' + runId + '&after=0',
+    {
+      headers: { authorization: 'Bearer ' + token, 'Last-Event-ID': '1' },
+      signal: AbortSignal.timeout(5000),
+    },
+  )
+  assert.equal(stream.status, 200)
+  assert.match(stream.headers.get('content-type'), /text\/event-stream/)
+  const decision = request(rpc, commandMethod, { command: 'echo private-command' })
+  const steer = await call('POST', chat + '/steer', 200, {
+    expectedRunId: runId,
+    message: 'add indexes',
+  })
+  assert.equal(steer.runId, runId)
+  assert.equal((await call('GET', chat, 200)).pendingRequests, 1)
+  assert.deepEqual(decision, [])
+  const [pending] = await client.listRequests(runId)
+  await client.respondToRequest(runId, pending.id, { decision: 'decline' })
+  rpc.event('item/completed', {
+    item: {
+      id: 'qa',
+      type: 'agentMessage',
+      delivery: 'async',
+      questions: [{ title: 'private-question', options: ['private-answer'] }],
+      text: 'private-question',
+    },
+  })
+  const [question] = await client.listRequests(runId)
+  await client.respondToRequest(runId, question.id, {
+    decision: 'answer',
+    answers: { q1: 'private-answer' },
+  })
+  await client.steerRun(runId, 'local only')
+  rpc.event('item/agentMessage/delta', { itemId: 'reply', delta: 'provisional' })
+  rpc.event('item/completed', { item: { id: 'reply', type: 'agentMessage', text: 'done' } })
+  rpc.complete()
+  const events = (await stream.text())
+    .split('\n')
+    .filter((line) => line.startsWith('data: '))
+    .map((line) => JSON.parse(line.slice(6)))
+  assert.equal(events[0].seq, 2)
+  assert.equal(events.at(-1).type, 'run.completed')
+  assert.ok(events.every((event) => event.runId === runId))
+  assert.ok(events.some((event) => event.text === 'provisional'))
+  const page = await call('GET', chat + '/messages', 200)
+  assert.doesNotMatch(JSON.stringify(page), /provisional|private-/)
+  assert.equal(page.messages[0].id, messageId)
+  assert.equal(page.messages[1].id, steer.messageId)
+  assert.deepEqual(
+    page.messages.map((m) => [m.kind, m.text]),
+    [
+      ['prompt', 'test'],
+      ['steer', 'add indexes'],
+      ['steer', 'local only'],
+      ['reply', 'done'],
+    ],
+  )
+  await assert.rejects(client.startRun({ prompt: 'skip', previousRunId: runId }), {
+    status: 409,
+    code: 'CONVERSATION_MANAGED',
+  })
+  await assert.rejects(client.deleteRun(runId), { status: 409 })
+  await call('POST', chat + '/messages', 202, { prompt: 'next' })
+  const stale = await call('POST', chat + '/steer', 409, { expectedRunId: runId, message: 'late' })
+  assert.equal(stale.code, 'STALE_RUN')
+  assert.ok(!connections.at(-1).calls.some((c) => c.method === 'turn/steer'))
+  connections.at(-1).complete()
+})
+
+test('conversation revisions, scoped pages, transcript purge and linked log removal', async (t) => {
+  const { baseUrl, access, logs } = await fixture(t, { localModels, early: true })
+  const { token } = access.create('chat', scopes)
+  const call = chatHttp(baseUrl, token)
+  const options = { persist: true, provider: 'ollama', historyMode: 'transcript', contextWindow: 8192 }
+  const chat = '/' + (await call('POST', '', 201, options, 'create')).id
+  const other = '/' + (await call('POST', '', 201, { persist: true })).id
+  const page = await call('GET', '?limit=1', 200)
+  assert.ok(page.nextCursor)
+  const rest = await call('GET', '?cursor=' + page.nextCursor, 200)
+  assert.equal(rest.nextCursor, null)
+  assert.notEqual(rest.conversations[0].id, page.conversations[0].id)
+  await call('GET', '?provider=ollama&cursor=' + page.nextCursor, 400)
+  assert.equal((await call('GET', '?provider=ollama', 200)).conversations.length, 1)
+  const messages = chat + '/messages'
+  const ids = []
+  for (const prompt of ['one', 'two', 'three']) {
+    const { runId } = await call('POST', messages + '?waitSeconds=2', 200, { prompt }, prompt)
+    ids.push(runId)
+  }
+  const last = await call('GET', messages + '?limit=2', 200)
+  assert.deepEqual(
+    last.messages.map((m) => m.text),
+    ['two', 'three'],
+  )
+  const older = await call('GET', messages + '?older=' + last.olderCursor, 200)
+  assert.deepEqual(
+    older.messages.map((m) => m.text),
+    ['one'],
+  )
+  const newer = await call('GET', messages + '?newer=' + older.newerCursor, 200)
+  assert.deepEqual(newer.messages, last.messages)
+  await call('GET', messages + '?older=' + last.olderCursor + '&newer=' + older.newerCursor, 400)
+  await call('GET', other + '/messages?older=' + last.olderCursor, 400)
+  await call('PATCH', chat, 400, { title: 'missing revision' })
+  await call('PATCH', chat, 409, { expectedRevision: 1, title: 'stale' })
+  await call('POST', messages, 409, { prompt: 'stale', expectedRevision: 1 })
+  await call('DELETE', chat, 400)
+  await call('DELETE', chat + '?expectedRevision=1', 409)
+  const before = await call('GET', chat, 200)
+  const after = await call('PATCH', chat, 200, {
+    expectedRevision: before.revision,
+    historyMode: 'metadata',
+    title: 'Renamed',
+    contextWindow: null,
+  })
+  assert.equal(after.title, 'Renamed')
+  assert.equal(after.expiresAt, before.expiresAt)
+  assert.equal(after.contextWindow, undefined)
+  const purge = await call('GET', messages, 200)
+  assert.equal(purge.messages.length, 3)
+  assert.ok(purge.messages.every((m) => !m.contentAvailable && !('text' in m)))
+  const enabled = await call('PATCH', chat, 200, {
+    expectedRevision: after.revision,
+    historyMode: 'transcript',
+  })
+  assert.deepEqual((await call('GET', messages, 200)).messages, purge.messages)
+  const deleted = await call(
+    'DELETE',
+    chat + '?expectedRevision=' + enabled.revision + '&deleteLogs=true',
+    200,
+  )
+  assert.equal(deleted.logsDeleted, 3)
+  assert.equal(deleted.runsDeleted, 3)
+  assert.equal(deleted.logFailures, 0)
+  for (const id of ids) assert.throws(() => readFileSync(join(logs, id + '.jsonl')), { code: 'ENOENT' })
+  await call('GET', chat, 404)
+  await call('POST', '', 410, options, 'create')
+  await call('POST', messages, 410, { prompt: 'one' }, 'one')
+})
+
+test('conversation transcript policy denies opt-in at creation and update while metadata remains usable', async (t) => {
+  const { baseUrl, access } = await fixture(t, { localModels, early: true, transcripts: false })
+  const { token } = access.create('chat', scopes)
+  const client = new SteerwickClient({ baseUrl, token })
+  const features = (await client.getCapabilities()).features
+  assert.equal(features.conversations, true)
+  assert.equal(features.transcripts, false)
+  const call = chatHttp(baseUrl, token)
+  const create = { persist: true, provider: 'ollama' }
+  await call('POST', '', 403, { ...create, historyMode: 'transcript' })
+  const chat = '/' + (await call('POST', '', 201, create)).id
+  await call('PATCH', chat, 403, { expectedRevision: 1, historyMode: 'transcript' })
+  await call('POST', chat + '/messages?waitSeconds=2', 200, { prompt: 'private-prompt' })
+  const page = await call('GET', chat + '/messages', 200)
+  assert.equal(page.messages[0].contentAvailable, false)
+  assert.doesNotMatch(JSON.stringify(page), /private-prompt/)
+})
+
+test('changed OpenAI login blocks managed message and run content but permits local deletion', async (t) => {
+  const config = { accountIdentity: 'first-account' }
+  const { baseUrl, access, connections } = await fixture(t, config)
+  const { token } = access.create('chat', scopes)
+  const client = new SteerwickClient({ baseUrl, token })
+  const call = chatHttp(baseUrl, token)
+  const chat = '/' + (await call('POST', '', 201, { persist: true, historyMode: 'transcript' })).id
+  const body = { prompt: 'sensitive prompt' }
+  const { runId } = await call('POST', chat + '/messages', 202, body, 'initial')
+  const rpc = connections[0]
+  rpc.event('item/agentMessage/delta', { itemId: 'reply', delta: 'sensitive answer' })
+  rpc.event('item/completed', { item: { id: 'reply', type: 'agentMessage', text: 'sensitive answer' } })
+  rpc.complete()
+  assert.equal((await client.getRun(runId)).output, 'sensitive answer')
+  const { revision } = await call('GET', chat, 200)
+  config.accountIdentity = 'changed-account'
+  for (const read of [
+    () => client.getRun(runId),
+    () => client.listEvents(runId),
+    () => client.streamEvents(runId, { maxRetries: 0 }).next(),
+  ])
+    await assert.rejects(read(), { status: 403, code: 'ACCOUNT_CHANGED' })
+  assert.doesNotMatch(JSON.stringify(await client.listRuns()), /sensitive/)
+  await call('GET', chat + '/messages', 403)
+  await call('GET', chat + '/stream?runId=' + runId, 403)
+  await call('POST', chat + '/messages', 403, body, 'initial')
+  await call('POST', chat + '/messages', 403, { prompt: 'continue' })
+  await call('DELETE', chat + '?expectedRevision=' + revision, 200)
+  await assert.rejects(client.getRun(runId), { status: 404 })
+})

@@ -28,6 +28,26 @@ export type Upload = Schema['Upload'];
 export type PendingRequest = Schema['PendingRequest'];
 export type Decision = Schema['Decision'];
 export type Activity = Schema['Activity'];
+export type Conversation = Schema['Conversation'];
+export type CreateConversation = Schema['CreateConversation'];
+export type UpdateConversation = Schema['UpdateConversation'];
+export type SendMessage = Schema['SendMessage'];
+export type Message = Schema['Message'];
+export type MessageResponse = Schema['MessageResponse'];
+export type SteerResponse = Schema['SteerResponse'];
+export type ConversationDeletion = Schema['ConversationDeletion'];
+export type Conversations = Schema['Conversations'];
+export type Messages = Schema['Messages'];
+export type MessageOptions = StartOptions & {
+    files?: readonly File[];
+    waitSeconds?: number;
+};
+export type StreamOptions = {
+    after?: number;
+    signal?: AbortSignal;
+    maxRetries?: number;
+};
+type HistoryQuery = NonNullable<operations['listMessages']['parameters']['query']>;
 export declare class SteerwickError extends Error {
     readonly status: number;
     readonly code?: string | undefined;
@@ -116,8 +136,20 @@ export declare class SteerwickClient {
     deleteUpload(id: string): Promise<{
         deleted: boolean;
     }>;
+    createConversation(body: CreateConversation, options?: StartOptions): Promise<ConversationHandle>;
+    listConversations(query?: operations['listConversations']['parameters']['query']): Promise<Conversations>;
+    getConversation(id: string): Promise<ConversationHandle>;
+    updateConversation(id: string, body: UpdateConversation): Promise<Conversation>;
+    deleteConversation(id: string, query: operations['deleteConversation']['parameters']['query']): Promise<ConversationDeletion>;
+    startMessage(id: string, body: SendMessage, options?: MessageOptions): Promise<MessageResponse>;
+    listMessages(id: string, query?: HistoryQuery): Promise<Messages>;
+    steerConversation(id: string, expectedRunId: string, message: string | Steering): Promise<SteerResponse>;
+    streamConversation(id: string, runId: string, options?: StreamOptions): AsyncGenerator<Activity>;
     listRuns(): Promise<{
         id: string;
+        conversationId?: string;
+        previousRunId?: string;
+        ordinal?: number;
         workspace: string;
         sandbox: "read-only" | "workspace-write";
         provider: "openai" | "ollama";
@@ -150,6 +182,9 @@ export declare class SteerwickClient {
     /** Without runs:read, mutations return a receipt even when the turn finishes. */
     startRun(body: Start, query?: operations['startRun']['parameters']['query'], options?: StartOptions): Promise<{
         id: string;
+        conversationId?: string;
+        previousRunId?: string;
+        ordinal?: number;
         workspace: string;
         sandbox: "read-only" | "workspace-write";
         provider: "openai" | "ollama";
@@ -186,10 +221,13 @@ export declare class SteerwickClient {
         finishedAt?: string;
     }>;
     /** Submit files directly without creating reusable upload IDs. */
-    startRunWithFiles({ prompt, ...options }: Start, files: readonly File[], query?: operations['startRun']['parameters']['query'], request?: StartOptions): Promise<RunResponse>;
+    startRunWithFiles(body: Start, files: readonly File[], query?: operations['startRun']['parameters']['query'], request?: StartOptions): Promise<RunResponse>;
     run(body: Start, signal?: AbortSignal): Promise<Run>;
     getRun(id: string, signal?: AbortSignal): Promise<{
         id: string;
+        conversationId?: string;
+        previousRunId?: string;
+        ordinal?: number;
         workspace: string;
         sandbox: "read-only" | "workspace-write";
         provider: "openai" | "ollama";
@@ -224,6 +262,9 @@ export declare class SteerwickClient {
     }>;
     steerRun(id: string, message: string | Steering): Promise<{
         id: string;
+        conversationId?: string;
+        previousRunId?: string;
+        ordinal?: number;
         workspace: string;
         sandbox: "read-only" | "workspace-write";
         provider: "openai" | "ollama";
@@ -291,6 +332,9 @@ export declare class SteerwickClient {
     }[]>;
     respondToRequest(id: string, requestId: string, body: Decision): Promise<{
         id: string;
+        conversationId?: string;
+        previousRunId?: string;
+        ordinal?: number;
         workspace: string;
         sandbox: "read-only" | "workspace-write";
         provider: "openai" | "ollama";
@@ -328,6 +372,9 @@ export declare class SteerwickClient {
     }>;
     cancelRun(id: string): Promise<{
         id: string;
+        conversationId?: string;
+        previousRunId?: string;
+        ordinal?: number;
         workspace: string;
         sandbox: "read-only" | "workspace-write";
         provider: "openai" | "ollama";
@@ -369,12 +416,30 @@ export declare class SteerwickClient {
         hasMore: boolean;
     }>;
     /** Resume after a transient disconnect. Only the event GET is retried. */
-    streamEvents(id: string, { after, signal, maxRetries, }?: {
-        after?: number;
-        signal?: AbortSignal;
-        maxRetries?: number;
-    }): AsyncGenerator<Activity>;
+    streamEvents(id: string, options?: StreamOptions): AsyncGenerator<Activity>;
+    private watchRun;
     /** Aborting the wait only stops observation. To stop Codex use cancelRun. */
     wait(id: string, signal?: AbortSignal): Promise<Run>;
+}
+/** A stable chat ID and the last observed settings and revision for optimistic writes. */
+export declare class ConversationHandle {
+    private readonly client;
+    readonly id: string;
+    private snapshot;
+    constructor(client: SteerwickClient, info: Conversation);
+    get info(): Readonly<Conversation>;
+    refresh(): Promise<Readonly<Conversation>>;
+    update(changes: Omit<UpdateConversation, 'expectedRevision'>): Promise<Readonly<Conversation>>;
+    delete({ deleteLogs }?: {
+        deleteLogs?: boolean;
+    }): Promise<ConversationDeletion>;
+    startMessage(input: string | SendMessage, options?: MessageOptions): Promise<MessageResponse>;
+    /** A wait deadline leaves work active. For manual control use startMessage and keep its runId. */
+    send(input: string | SendMessage, options?: Omit<MessageOptions, 'waitSeconds'> & {
+        timeoutMs?: number;
+    }): Promise<RunResponse>;
+    steer(expectedRunId: string, message: string | Steering): Promise<SteerResponse>;
+    stream(runId: string, options?: StreamOptions): AsyncGenerator<Activity>;
+    messages(query?: HistoryQuery): Promise<Messages>;
 }
 export { SteerwickClient as CodexClient, SteerwickError as CodexError };

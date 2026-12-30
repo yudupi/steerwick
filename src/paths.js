@@ -37,6 +37,7 @@ export function resolvePaths(input = process.env, root = projectRoot, userHome =
     workspace,
     sandbox,
     manualRequests: env.STEERWICK_MANUAL_REQUESTS === '1',
+    transcripts: env.STEERWICK_TRANSCRIPTS !== '0',
     extraRoots: env.STEERWICK_WORKSPACE_ROOTS?.split(delimiter) ?? [],
     customWorkspace: env.STEERWICK_WORKSPACE !== undefined,
     legacy: env.STEERWICK_STATE_DIR === undefined ? join(root, '.local') : null,

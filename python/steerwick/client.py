@@ -38,6 +38,16 @@ def _json(value: Any) -> bytes:
     return json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
 
 
+def _submission_key(key: Optional[str]) -> str:
+    return secrets.token_urlsafe(24) if key is None else key
+
+
+def _with_files(body: Mapping[str, Any], files: Sequence[File]) -> tuple[bytes, str]:
+    options = {k: v for k, v in body.items() if k != "prompt"}
+    fields = {"prompt": body["prompt"], "options": _json(options).decode()}
+    return _multipart(fields, "files", files)
+
+
 def _multipart(fields: Mapping[str, str], key: str, files: Sequence[File]) -> tuple[bytes, str]:
     if isinstance(files, (str, bytes)) or not 1 <= len(files) <= 10:
         raise ValueError("Supply a sequence of one to ten files.")
@@ -201,6 +211,48 @@ class SteerwickClient:
     def delete_upload(self, upload_id: str) -> api.Deleted:
         return self._call("deleteUpload", id=upload_id)
 
+    def create_conversation(self, body: api.CreateConversation, *,
+                            idempotency_key: Optional[str] = None) -> ConversationHandle:
+        info = self._call("createConversation", body=body, key=_submission_key(idempotency_key))
+        return ConversationHandle(self, info)
+
+    def get_conversation(self, conversation_id: str) -> ConversationHandle:
+        return ConversationHandle(self, self._call("getConversation", id=conversation_id))
+
+    def list_conversations(self, *, cursor: Optional[str] = None, limit: int = 30,
+                           provider: Optional[str] = None) -> api.Conversations:
+        return self._call("listConversations", query={"cursor": cursor, "limit": limit, "provider": provider})
+
+    def update_conversation(self, conversation_id: str, body: api.UpdateConversation) -> api.Conversation:
+        return self._call("updateConversation", id=conversation_id, body=body)
+
+    def delete_conversation(self, conversation_id: str, *, expected_revision: int,
+                            delete_logs: bool = False) -> api.ConversationDeletion:
+        return self._call("deleteConversation", id=conversation_id,
+                          query={"expectedRevision": expected_revision, "deleteLogs": delete_logs})
+
+    def start_message(self, conversation_id: str, body: api.SendMessage, *,
+                      files: Optional[Sequence[File]] = None, wait_seconds: int = 0,
+                      idempotency_key: Optional[str] = None) -> api.MessageResponse:
+        return self._call("sendMessage", id=conversation_id, query={"waitSeconds": wait_seconds},
+                          key=_submission_key(idempotency_key), body=body,
+                          multipart=_with_files(body, files) if files is not None else None)
+
+    def list_messages(self, conversation_id: str, *, older: Optional[str] = None,
+                      newer: Optional[str] = None, limit: int = 30) -> api.Messages:
+        return self._call("listMessages", id=conversation_id,
+                          query={"older": older, "newer": newer, "limit": limit})
+
+    def steer_conversation(self, conversation_id: str, expected_run_id: str,
+                           message: Union[str, api.Steering]) -> api.SteerResponse:
+        body = {"message": message} if isinstance(message, str) else message
+        return self._call("steerConversation", id=conversation_id,
+                          body={**body, "expectedRunId": expected_run_id})
+
+    def stream_conversation(self, conversation_id: str, run_id: str, *, after: int = 0,
+                            max_retries: int = 3) -> Iterator[api.Activity]:
+        return self._watch_run(run_id, after, max_retries, conversation_id)
+
     def start_run(self, body: api.Start, *, wait_seconds: int = 0,
                   idempotency_key: Optional[str] = None) -> api.RunResponse:
         """Return a run or, without runs:read, a status receipt even after waiting."""
@@ -208,9 +260,7 @@ class SteerwickClient:
 
     def start_run_with_files(self, body: api.Start, files: Sequence[File], *, wait_seconds: int = 0,
                              idempotency_key: Optional[str] = None) -> api.RunResponse:
-        options = {k: v for k, v in body.items() if k != "prompt"}
-        fields = {"prompt": body["prompt"], "options": _json(options).decode()}
-        return self._call("startRun", multipart=_multipart(fields, "files", files),
+        return self._call("startRun", multipart=_with_files(body, files),
                           query={"waitSeconds": wait_seconds}, key=idempotency_key)
 
     def list_runs(self) -> list[api.Run]:
@@ -239,14 +289,23 @@ class SteerwickClient:
         return self._call("listEvents", id=run_id, query={"after": after, "limit": limit})
 
     def stream_events(self, run_id: str, *, after: int = 0, max_retries: int = 3) -> Iterator[api.Activity]:
+        return self._watch_run(run_id, after, max_retries)
+
+    def _watch_run(self, run_id: str, after: int, max_retries: int,
+                   conversation_id: Optional[str] = None) -> Iterator[api.Activity]:
         if not isinstance(max_retries, int) or not 0 <= max_retries <= 10:
             raise ValueError("max_retries must be between 0 and 10.")
+        operation = "streamEvents" if conversation_id is None else "streamConversation"
+        resource = run_id if conversation_id is None else conversation_id
         cursor = after
         for attempt in range(max_retries + 1):
             delay = min(0.25 * 2**attempt, 4.0)
             try:
-                with self._open("streamEvents", id=run_id, query={"after": cursor}, stream=True) as response:
+                query = {"after": cursor, "runId": run_id if conversation_id is not None else None}
+                with self._open(operation, id=resource, query=query, stream=True) as response:
                     for event in _events(response):
+                        if event.get("runId") != run_id:
+                            raise SteerwickError(200, "Unexpected run in event stream.", "EVENT_RUN_MISMATCH")
                         if event["seq"] <= cursor:
                             continue
                         if event["seq"] != cursor + 1:
@@ -289,3 +348,72 @@ class SteerwickClient:
     def run(self, body: api.Start, *, timeout: float = 3600, idempotency_key: Optional[str] = None) -> api.Run:
         started = self.start_run(body, idempotency_key=idempotency_key)
         return self.wait(started["id"], timeout=timeout)
+
+
+class ConversationHandle:
+    """A stable chat ID and the last observed revision for optimistic writes."""
+
+    def __init__(self, client: SteerwickClient, info: api.Conversation):
+        self._client = client
+        self.id = info["id"]
+        self.info = info
+
+    def refresh(self) -> api.Conversation:
+        self.info = self._client.get_conversation(self.id).info
+        return self.info
+
+    def update(self, changes: api.ConversationChanges) -> api.Conversation:
+        body: api.UpdateConversation = {**changes, "expectedRevision": self.info["revision"]}
+        self.info = self._client.update_conversation(self.id, body)
+        return self.info
+
+    def delete(self, *, delete_logs: bool = False) -> api.ConversationDeletion:
+        return self._client.delete_conversation(self.id, expected_revision=self.info["revision"],
+                                                delete_logs=delete_logs)
+
+    def start_message(self, message: Union[str, api.SendMessage], *,
+                      files: Optional[Sequence[File]] = None, wait_seconds: int = 0,
+                      idempotency_key: Optional[str] = None) -> api.MessageResponse:
+        body: api.SendMessage = {"prompt": message} if isinstance(message, str) else message.copy()
+        body.setdefault("expectedRevision", self.info["revision"])
+        return self._client.start_message(self.id, body, files=files, wait_seconds=wait_seconds,
+                                          idempotency_key=idempotency_key)
+
+    def send(self, message: Union[str, api.SendMessage], *, timeout: float = 3600,
+             files: Optional[Sequence[File]] = None, idempotency_key: Optional[str] = None) -> api.RunResponse:
+        """Return on completion, a pending request or the wait deadline. Never cancel the run."""
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("Use a positive finite timeout.")
+        started = self.start_message(message, files=files, idempotency_key=idempotency_key)
+        run = started["run"]
+        if "threadId" not in run:
+            return run
+        run_id = started["runId"]
+        end = time.monotonic() + timeout
+        while not run.get("finishedAt") and not run.get("pendingRequests"):
+            remaining = end - time.monotonic()
+            if remaining <= 0:
+                return run
+            time.sleep(min(0.5, remaining))
+            run = self._client.get_run(run_id)
+        if run.get("finishedAt"):
+            try:
+                current = self._client.get_conversation(self.id).info
+            except SteerwickError as exc:
+                # A submitter may read this run but lack conversation discovery.
+                if exc.code == "INSUFFICIENT_SCOPE":
+                    return run
+                raise
+            if current["latestRunId"] == run_id and current["revision"] > self.info["revision"]:
+                self.info = current
+        return run
+
+    def steer(self, expected_run_id: str, message: Union[str, api.Steering]) -> api.SteerResponse:
+        return self._client.steer_conversation(self.id, expected_run_id, message)
+
+    def stream(self, run_id: str, *, after: int = 0, max_retries: int = 3) -> Iterator[api.Activity]:
+        return self._client.stream_conversation(self.id, run_id, after=after, max_retries=max_retries)
+
+    def messages(self, *, older: Optional[str] = None, newer: Optional[str] = None,
+                 limit: int = 30) -> api.Messages:
+        return self._client.list_messages(self.id, older=older, newer=newer, limit=limit)

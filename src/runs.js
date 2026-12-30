@@ -1,3 +1,4 @@
+import { Conversations } from './conversations.js'
 import { checkWorkspace, inside, policyFor, selectWorkspace } from './workspaces.js'
 import { projectRoot } from './paths.js'
 import { recentLimit, runSlots } from './monitor.js'
@@ -66,7 +67,12 @@ class Run {
     this.context = context
     this.rpc = rpc
     this.info = {
-      id: randomUUID(),
+      id: context.attempt?.runId ?? randomUUID(),
+      ...(context.attempt && {
+        conversationId: context.attempt.chat.id,
+        ordinal: context.attempt.chat.ordinal + 1,
+        ...(context.attempt.chat.latestRunId && { previousRunId: context.attempt.chat.latestRunId }),
+      }),
       threadId,
       workspace: context.workspace,
       sandbox: context.sandbox,
@@ -112,12 +118,30 @@ class Run {
       if (type === 'run.starting') throw new Problem(500, 'Cannot create activity log.')
       console.error('Activity log unavailable for run ' + info.id)
     }
+    if (
+      this.context.attempt &&
+      (type.startsWith('request.') || type === 'run.cancelling' || type === 'run.expiring')
+    ) {
+      try {
+        this.context.conversations.progress(info)
+      } catch {
+        this.checkpointFailed = true
+      }
+    }
     this.events.push(event)
     if (this.events.length > 4000) this.events.splice(0, 500)
     for (const send of this.listeners) send(event)
   }
+  checkCredential() {
+    if (this.context.active && !this.context.active()) throw new Problem(401, 'Client token revoked.')
+  }
   async start(input, body) {
-    if (this.info.persist) {
+    this.checkCredential()
+    const { attempt, conversations } = this.context
+    if (attempt) {
+      conversations.begin(this.info, this.context.accountKey)
+      attempt.dispatched = true
+    } else if (this.info.persist) {
       const { history, clientId, accountKey } = this.context
       history.begin(this.info, clientId, accountKey, body.previousRunId)
       this.saved = true
@@ -141,7 +165,9 @@ class Run {
         : {}),
     })
     if (this.info.finishedAt) throw new Problem(503, 'Run closed during startup.')
+    if (!turn.id) throw new Problem(502, 'Missing turn ID.')
     this.info.turnId = turn.id
+    if (attempt) conversations.accepted(this.info, this.context.clientId, attempt.messageId, body.prompt)
     this.deadline = setTimeout(() => this.expire(), this.info.executionTimeoutSeconds * 1000)
     this.deadline.unref()
     this.record('run.started', {
@@ -204,6 +230,12 @@ class Run {
         this.record(p.willRetry ? 'turn.retrying' : 'turn.error')
         break
       case 'turn/completed': {
+        // An accepted steer can race the final notification. Commit it first.
+        if (this.delivering) {
+          this.deferredCompletion = p
+          return
+        }
+        this.confirmed = true
         const answer = p.turn.items?.findLast(
           (i) =>
             i.type === 'agentMessage' &&
@@ -259,7 +291,24 @@ class Run {
     this.changes.clear()
     Object.assign(this.info, { status, finishedAt: now() })
     if (error) this.info.error = error
-    this.record('run.' + status, { status })
+    const { attempt, conversations, clientId } = this.context
+    if (attempt?.dispatched) {
+      try {
+        conversations.settle(this.info, clientId, !!this.confirmed && !this.checkpointFailed)
+      } catch {
+        this.info.status = 'failed'
+        this.info.errorCode = 'CHECKPOINT_FAILED'
+        // A failed body write must not publish an idle continuation. If the
+        // database is writable again, retain an explicitly uncertain outcome.
+        try {
+          conversations.settle(this.info, clientId, false)
+        } catch {
+          /* recovery on restart */
+        }
+        console.error('Could not checkpoint managed run ' + this.info.id)
+      }
+    }
+    this.record('run.' + this.info.status, { status: this.info.status })
     if (this.saved) this.context.history.save(this.info)
     this.listeners.clear()
     clearTimeout(this.cancelTimer)
@@ -286,7 +335,28 @@ class Run {
   checkActive() {
     if (this.info.status !== 'running') throw new Problem(409, 'Run is ' + this.info.status + '.')
   }
-  async steer(body, check = () => {}) {
+  steeringCount = 0
+  steer(body, { check, messageId = randomUUID(), question = false } = {}) {
+    if (this.steeringCount >= 4)
+      return Promise.reject(
+        new Problem(429, 'Wait for previous steering input to settle.', 'STEER_CAPACITY_EXCEEDED', 1),
+      )
+    this.steeringCount++
+    // A request answer is delivered through the same native method, but must
+    // never be copied into a chat transcript.
+    const deliver = () =>
+      this.deliver(body, check, messageId, question).finally(() => {
+        this.steeringCount--
+      })
+    const sent = this.steering ? this.steering.then(deliver) : deliver()
+    this.steering = sent.then(
+      () => {},
+      () => {},
+    )
+    return sent
+  }
+  async deliver(body, check, messageId, question) {
+    this.checkCredential()
     this.checkActive()
     if (this.info.provider === 'ollama' && body.mentions?.length)
       throw new Problem(400, 'Connected app mentions are disabled for Ollama.')
@@ -304,19 +374,40 @@ class Run {
       this.checkActive()
     }
     checkWorkspace(workspace, [workspace])
-    check()
-    const result = await this.rpc.call('turn/steer', {
-      threadId,
-      expectedTurnId: turnId,
-      input,
-    })
-    if (result.turnId !== turnId) throw new Problem(409, 'Unexpected turn ID.')
-    if (!this.info.finishedAt)
-      this.record('run.steered', {
-        characters: body.message.length,
-        attachments: body.attachments?.length ?? 0,
-        skills: body.skills?.length ?? 0,
+    check?.()
+    this.checkCredential()
+    const { attempt, clientId, conversations } = this.context
+    if (attempt && !question) conversations.capacity(clientId)
+    this.delivering = true
+    try {
+      const result = await this.rpc.call('turn/steer', {
+        threadId,
+        expectedTurnId: turnId,
+        input,
       })
+      if (result.turnId !== turnId) throw new Problem(409, 'Unexpected turn ID.')
+      if (attempt && !question) {
+        try {
+          conversations.steered(this.info, clientId, messageId, body.message)
+        } catch {
+          this.checkpointFailed = true
+          throw new Problem(503, 'Steering delivery uncertain. Do not retry.', 'STEER_UNCERTAIN')
+        }
+      }
+      if (!this.info.finishedAt)
+        this.record('run.steered', {
+          characters: body.message.length,
+          attachments: body.attachments?.length ?? 0,
+          skills: body.skills?.length ?? 0,
+        })
+    } finally {
+      this.delivering = false
+      if (this.deferredCompletion) {
+        const complete = this.deferredCompletion
+        this.deferredCompletion = null
+        this.receive('turn/completed', complete)
+      }
+    }
     return this.info
   }
   async cancel() {
@@ -335,6 +426,7 @@ class Run {
       if (!this.info.finishedAt && !this.expired) {
         clearTimeout(this.cancelTimer)
         this.info.status = 'running'
+        if (this.context.attempt) this.context.conversations.progress(this.info)
         throw e
       }
     }
@@ -379,6 +471,7 @@ export class Runs {
     logs,
     stateDir = logs,
     manualRequests = false,
+    transcripts = true,
     connect = (cwd, provider, model, mode) =>
       new Codex(cwd, provider, model, {
         root: projectRoot,
@@ -410,6 +503,7 @@ export class Runs {
     this.maxRunSeconds = maxRunSeconds
     this.graceMs = graceMs
     this.history = new RunHistory({ stateDir, logs, workspace, historyDays, logDays })
+    this.conversations = new Conversations(this, transcripts)
     this.prune()
     this.pruneTimer = setInterval(() => this.prune(), 86400000)
     this.pruneTimer.unref()
@@ -432,6 +526,7 @@ export class Runs {
         [...this.records.values()].filter((r) => !r.info.finishedAt).map((r) => r.info.id),
       )
       const cutoff = this.history.prune(active)
+      this.conversations.prune(cutoff)
       for (const [id, run] of this.records)
         if (Date.parse(run.info.finishedAt) < cutoff) this.records.delete(id)
     } catch {
@@ -535,7 +630,7 @@ export class Runs {
   integrations(policy = this.policy()) {
     return this.use(async (rpc) => ({ integrations: await integrations(rpc, policy.workspace) }), policy)
   }
-  async create(body, client = 'owner') {
+  async create(body, client = 'owner', attempt) {
     const clientId = client.id ?? client
     const executionTimeoutSeconds = body.executionTimeoutSeconds ?? this.maxRunSeconds
     if (
@@ -559,8 +654,10 @@ export class Runs {
       throw new Problem(400, 'Use default mode with outputSchema.')
     const previous = body.previousRunId ? this.get(body.previousRunId, client) : null
     const prior = previous?.info
+    if (prior?.conversationId && prior.conversationId !== attempt?.chat.id)
+      throw new Problem(409, 'Use the conversation messages endpoint.', 'CONVERSATION_MANAGED')
     const policy = this.policy(client)
-    const { workspace, sandbox } = selectWorkspace(policy, body, prior)
+    const { workspace, sandbox } = selectWorkspace(policy, body, attempt?.chat ?? prior)
     const provider = body.provider ?? prior?.provider ?? 'openai'
     if (!['openai', 'ollama'].includes(provider)) throw new Problem(400, 'Unknown provider.')
     if (prior && provider !== prior.provider)
@@ -576,7 +673,7 @@ export class Runs {
       if (
         !prior.finishedAt ||
         this.resuming.has(prior.threadId) ||
-        !this.history.isLatest(prior.id, clientId)
+        (!attempt && !this.history.isLatest(prior.id, clientId))
       )
         throw new Problem(409, 'Resume only the latest finished run in this thread.')
       this.resuming.add(prior.threadId)
@@ -605,6 +702,9 @@ export class Runs {
           const expectedProvider = local ? localProvider : 'openai'
           const context = {
             history: this.history,
+            active: client.active,
+            attempt,
+            conversations: this.conversations,
             accountKey,
             clientId,
             validate,
@@ -635,8 +735,10 @@ export class Runs {
             config,
             ...(prior ? { threadId: prior.threadId, excludeTurns: true } : { ephemeral: !persist }),
           })
-          if (prior && t.thread.id !== prior.threadId)
+          if (!t.thread?.id || (prior && t.thread.id !== prior.threadId)) {
+            if (attempt && prior) attempt.bindingMismatch = true
             throw new Problem(502, 'Unexpected resumed thread.')
+          }
           if (
             t.modelProvider !== expectedProvider ||
             t.model !== choice.model ||
@@ -679,8 +781,11 @@ export class Runs {
   get(id, client = 'owner') {
     const clientId = client.id ?? client
     const run = this.records.get(id)
-    if (run?.context.clientId === clientId) return run
-    const saved = this.history.read(id, clientId)
+    if (run?.context.clientId === clientId) {
+      if (!run.info.conversationId || this.conversations.read(id, client)) return run
+      if (run.info.finishedAt) this.records.delete(id)
+    }
+    const saved = this.history.read(id, clientId) ?? this.conversations.read(id, client)
     if (saved && this.policy(client).roots.some((root) => inside(root, saved.info.workspace)))
       return archived(saved)
     throw new Problem(404, 'Run not found.')
@@ -689,17 +794,29 @@ export class Runs {
     const clientId = client.id ?? client
     const { roots } = this.policy(client)
     const latest = [...this.records.values()]
-      .filter((run) => run.context.clientId === clientId)
-      .map((run) => run.info)
+      .filter(
+        (run) =>
+          run.context.clientId === clientId &&
+          (!run.info.conversationId || this.conversations.read(run.info.id, client)),
+      )
+      .map(({ info }) => {
+        if (!info.conversationId) return info
+        // The cross-provider list remains usable offline. Fetch individual
+        // results through an account-checked read.
+        const { output, plan, error, result, ...summary } = info
+        return summary
+      })
       .reverse()
-    for (const saved of this.history.list(clientId))
+    for (const saved of [...this.history.list(clientId), ...this.conversations.recent(client)])
       if (!this.records.has(saved.id) && roots.some((root) => inside(root, saved.workspace)))
         latest.push(saved)
-    return { runs: latest.slice(0, 100) }
+    return { runs: latest.sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 100) }
   }
   delete(id, client = 'owner', deleteLog = false) {
     const clientId = client.id ?? client
     const { info } = this.get(id, client)
+    if (info.conversationId)
+      throw new Problem(409, 'Delete the conversation instead.', 'CONVERSATION_MANAGED')
     if (!info.finishedAt || this.resuming.has(info.threadId)) throw new Problem(409, 'Run is active.')
     this.history.delete(info.id, clientId, deleteLog)
     this.records.delete(id)

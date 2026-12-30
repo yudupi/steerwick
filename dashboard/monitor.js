@@ -405,7 +405,7 @@ el('demo').onclick = () => {
     weekly: { remainingPercent: 64 + Math.floor(i / 41), resetsAt: iso(now + 3 * 86400000) },
   }))
   const activity = {
-    serverVersion: '1.9.0',
+    serverVersion: '1.10.0',
     sampledAt: iso(now),
     occupied: 2,
     capacity: 6,

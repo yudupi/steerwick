@@ -142,9 +142,12 @@ export class Requests {
         try {
           await this.run.steer(
             { message: questions.map((q) => q.question + ' ' + answers[q.id]).join('\n') },
-            () => {
-              if (!this.entries.has(id) || Date.now() >= entry.expires)
-                throw new Problem(409, 'Question expired.')
+            {
+              question: true,
+              check: () => {
+                if (!this.entries.has(id) || Date.now() >= entry.expires)
+                  throw new Problem(409, 'Question expired.')
+              },
             },
           )
           this.settle(id, 'answered')

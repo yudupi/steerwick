@@ -1,7 +1,7 @@
 """Generated from openapi.json by npm run generate. Do not edit."""
 from typing import Any, Literal, TypedDict, Union
 
-VERSION = "1.9.0"
+VERSION = "1.10.0"
 OPERATIONS = {
     "getMonitor": ("GET", "/v1/monitor"),
     "getCapabilities": ("GET", "/v1/capabilities"),
@@ -28,6 +28,15 @@ OPERATIONS = {
     "cancelRun": ("POST", "/v1/runs/{id}/cancel"),
     "listEvents": ("GET", "/v1/runs/{id}/events"),
     "streamEvents": ("GET", "/v1/runs/{id}/stream"),
+    "createConversation": ("POST", "/v1/conversations"),
+    "listConversations": ("GET", "/v1/conversations"),
+    "getConversation": ("GET", "/v1/conversations/{id}"),
+    "updateConversation": ("PATCH", "/v1/conversations/{id}"),
+    "deleteConversation": ("DELETE", "/v1/conversations/{id}"),
+    "sendMessage": ("POST", "/v1/conversations/{id}/messages"),
+    "listMessages": ("GET", "/v1/conversations/{id}/messages"),
+    "steerConversation": ("POST", "/v1/conversations/{id}/steer"),
+    "streamConversation": ("GET", "/v1/conversations/{id}/stream"),
 }
 
 
@@ -168,7 +177,7 @@ class Monitor(TypedDict):
 
 class Access(TypedDict):
     owner: bool
-    scopes: list[Literal["quota:read", "monitor:read", "discovery:read", "runs:create", "runs:read", "runs:steer", "runs:cancel", "runs:delete", "uploads:write", "requests:read", "requests:respond"]]
+    scopes: list[Literal["quota:read", "monitor:read", "discovery:read", "runs:create", "runs:read", "runs:steer", "runs:cancel", "runs:delete", "uploads:write", "requests:read", "requests:respond", "conversations:read", "conversations:write", "conversations:delete"]]
     workspace: str
     workspaceRoots: list[str]
     sandbox: Literal["read-only", "workspace-write"]
@@ -198,6 +207,8 @@ class CapabilitiesFeatures(TypedDict):
     quota: bool
     persistence: bool
     idempotency: bool
+    conversations: bool
+    transcripts: bool
 
 
 class Capabilities(TypedDict):
@@ -361,6 +372,9 @@ class _RunRequired(TypedDict):
 
 
 class Run(_RunRequired, total=False):
+    conversationId: str
+    previousRunId: str
+    ordinal: int
     contextWindow: int
     interaction: Literal["none", "manual"]
     pendingRequests: int
@@ -435,3 +449,196 @@ class _ErrorRequired(TypedDict):
 
 class Error(_ErrorRequired, total=False):
     retryAfterSeconds: int
+
+
+class _CreateConversationRequired(TypedDict):
+    persist: Literal[True]
+
+
+class CreateConversation(_CreateConversationRequired, total=False):
+    provider: Literal["openai", "ollama"]
+    workspace: str
+    title: str
+    model: str
+    effort: str
+    sandbox: Literal["read-only", "workspace-write"]
+    contextWindow: int
+    historyMode: Literal["metadata", "transcript"]
+
+
+class _UpdateConversationRequired(TypedDict):
+    expectedRevision: int
+
+
+class UpdateConversation(_UpdateConversationRequired, total=False):
+    title: str
+    model: str
+    effort: Union[str, None]
+    sandbox: Literal["read-only", "workspace-write"]
+    contextWindow: Union[int, None]
+    historyMode: Literal["metadata", "transcript"]
+
+
+class _ConversationRequired(TypedDict):
+    id: str
+    title: str
+    provider: Literal["openai", "ollama"]
+    workspace: str
+    sandbox: Literal["read-only", "workspace-write"]
+    historyMode: Literal["metadata", "transcript"]
+    createdAt: str
+    updatedAt: str
+    expiresAt: str
+    revision: int
+    state: Literal["empty", "starting", "running", "idle", "needs_recovery"]
+    activeRunId: Union[str, None]
+    latestRunId: Union[str, None]
+    lastCompletedRunId: Union[str, None]
+    latestStatus: Union[Literal["running", "cancelling", "completed", "cancelled", "failed", "timed_out", "interrupted"], None]
+    pendingRequests: int
+    canSend: bool
+
+
+class Conversation(_ConversationRequired, total=False):
+    model: str
+    effort: str
+    contextWindow: int
+
+
+class Conversations(TypedDict):
+    conversations: list[Conversation]
+    nextCursor: Union[str, None]
+
+
+class ConversationDeletion(TypedDict):
+    deleted: bool
+    runsDeleted: int
+    logsDeleted: int
+    logFailures: int
+    notice: str
+
+
+class _SendMessageAttachmentsItemVariant1Required(TypedDict):
+    uploadId: str
+
+
+class SendMessageAttachmentsItemVariant1(_SendMessageAttachmentsItemVariant1Required, total=False):
+    detail: Literal["auto", "low", "high", "original"]
+
+
+class SendMessageAttachmentsItemVariant2(TypedDict):
+    name: str
+    text: str
+
+
+class _SendMessageAttachmentsItemVariant3Required(TypedDict):
+    name: str
+    base64: str
+
+
+class SendMessageAttachmentsItemVariant3(_SendMessageAttachmentsItemVariant3Required, total=False):
+    detail: Literal["auto", "low", "high", "original"]
+
+
+class _SendMessageRequired(TypedDict):
+    prompt: str
+
+
+class SendMessage(_SendMessageRequired, total=False):
+    sandbox: Literal["read-only", "workspace-write"]
+    contextWindow: int
+    attachments: list[Union[SendMessageAttachmentsItemVariant1, SendMessageAttachmentsItemVariant2, SendMessageAttachmentsItemVariant3]]
+    skills: list[str]
+    mentions: list[str]
+    interaction: Literal["none", "manual"]
+    executionTimeoutSeconds: int
+    requestTimeoutSeconds: int
+    mode: Literal["default", "plan"]
+    webSearch: Literal["disabled", "cached", "indexed", "live"]
+    verbosity: Literal["low", "medium", "high"]
+    reasoningSummary: Literal["auto", "concise", "detailed", "none"]
+    serviceTier: str
+    outputSchema: dict[str, Any]
+    model: str
+    effort: str
+    expectedRevision: int
+
+
+class _ConversationSteeringAttachmentsItemVariant1Required(TypedDict):
+    uploadId: str
+
+
+class ConversationSteeringAttachmentsItemVariant1(_ConversationSteeringAttachmentsItemVariant1Required, total=False):
+    detail: Literal["auto", "low", "high", "original"]
+
+
+class ConversationSteeringAttachmentsItemVariant2(TypedDict):
+    name: str
+    text: str
+
+
+class _ConversationSteeringAttachmentsItemVariant3Required(TypedDict):
+    name: str
+    base64: str
+
+
+class ConversationSteeringAttachmentsItemVariant3(_ConversationSteeringAttachmentsItemVariant3Required, total=False):
+    detail: Literal["auto", "low", "high", "original"]
+
+
+class _ConversationSteeringRequired(TypedDict):
+    expectedRunId: str
+    message: str
+
+
+class ConversationSteering(_ConversationSteeringRequired, total=False):
+    attachments: list[Union[ConversationSteeringAttachmentsItemVariant1, ConversationSteeringAttachmentsItemVariant2, ConversationSteeringAttachmentsItemVariant3]]
+    skills: list[str]
+    mentions: list[str]
+
+
+class MessageResponse(TypedDict):
+    conversationId: str
+    messageId: str
+    runId: str
+    status: Literal["running", "cancelling", "completed", "cancelled", "failed", "timed_out", "interrupted"]
+    run: RunResponse
+
+
+class SteerResponse(TypedDict):
+    conversationId: str
+    messageId: str
+    runId: str
+
+
+class _MessageRequired(TypedDict):
+    id: str
+    conversationId: str
+    runId: str
+    seq: int
+    role: Literal["user", "assistant"]
+    kind: Literal["prompt", "steer", "reply"]
+    createdAt: str
+    status: Literal["running", "cancelling", "completed", "cancelled", "failed", "timed_out", "interrupted"]
+    contentAvailable: bool
+
+
+class Message(_MessageRequired, total=False):
+    text: str
+    truncated: bool
+
+
+class Messages(TypedDict):
+    messages: list[Message]
+    olderCursor: Union[str, None]
+    newerCursor: Union[str, None]
+    hasGaps: bool
+
+
+class ConversationChanges(TypedDict, total=False):
+    title: str
+    model: str
+    effort: Union[str, None]
+    sandbox: Literal["read-only", "workspace-write"]
+    contextWindow: Union[int, None]
+    historyMode: Literal["metadata", "transcript"]

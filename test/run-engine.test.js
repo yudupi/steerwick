@@ -126,6 +126,14 @@ function setup(t) {
   }
   return { logs, start, connections }
 }
+test('history deletion accepts only server-generated UUID log names', (t) => {
+  const { start } = setup(t)
+  const { history } = start()
+  for (const id of ['notes', 'nested/' + randomUUID(), randomUUID() + '.jsonl', '']) {
+    assert.throws(() => history.delete(id, 'owner', true), { statusCode: 400 })
+  }
+})
+
 const prompt = 'private-prompt'
 const outputSchema = {
   type: 'object',

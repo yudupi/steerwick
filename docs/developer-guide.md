@@ -347,7 +347,7 @@ An approval may authorize a command or tool beyond the normal sandbox. Never app
 | 403 `SANDBOX_DENIED` | Check the server maximum, app grant and saved thread mode. A read-only conversation cannot regain write access. |
 | 404 on a saved run | Check the original app credential, server primary workspace, persistence and retention. |
 | 409 `WORKSPACE_CONFLICT` | Omit `workspace` to resume in the original folder or start a new thread. |
-| 429 | Check available run slots or included usage. Respect `Retry-After` when present. |
+| 429 | For `REQUEST_RATE_LIMITED`, wait for `Retry-After`. Protected routes share 60 requests per one-second window per server, including invalid credentials. Prefer event streams to frequent polling. Other 429 responses can indicate full run slots or exhausted plan usage. |
 | Private state permission error | Check ownership and permissions. State folders and sensitive files must be private to the current OS user. Inspect the affected path before making changes. |
 | CLI sandbox failure | Run `npm run check:isolation` from an ordinary macOS Terminal. Verify both modes before starting the service there. |
 

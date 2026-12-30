@@ -158,7 +158,9 @@ export class RunHistory {
   }
 
   delete(id, client, deleteLog) {
-    if (deleteLog) rmSync(join(this.logs, id + '.jsonl'), { force: true })
+    const name = id + '.jsonl'
+    if (typeof id !== 'string' || !activityFile.test(name)) throw new Problem(400, 'Invalid run ID.')
+    if (deleteLog) rmSync(join(this.logs, name), { force: true })
     this.db
       .prepare('DELETE FROM saved_runs WHERE id=? AND client=? AND workspace=? AND pid IS NULL')
       .run(id, client, this.workspace)

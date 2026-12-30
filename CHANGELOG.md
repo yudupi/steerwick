@@ -2,6 +2,7 @@
 
 ## 1.9.0 · Per-app workspaces and sandbox permissions
 
+- Rate-limit protected requests before authentication and validate saved log filenames before deletion.
 - Configure additional allowed folders with `STEERWICK_WORKSPACE_ROOTS`. Use `--workspace` and `--sandbox` when issuing app tokens. App tokens without a write grant default to read-only even when the server permits edits.
 - Set `workspace` and `sandbox` for JSON or multipart runs. Discover effective grants with `GET /v1/access`. Saved threads keep their directory and cannot increase permissions.
 - Added `getAccess()` and `get_access()`, updated SDK types and Swagger examples, and added a [developer guide](docs/developer-guide.md).

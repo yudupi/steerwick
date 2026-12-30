@@ -183,6 +183,32 @@ test('OpenAPI validates and local Swagger assets are available', async (t) => {
     assert.equal((await fetch(baseUrl + path)).status, 200)
   }
 })
+test('protected endpoints share a bounded pre-authentication window that resets', async (t) => {
+  const { baseUrl, access, connections } = await fixture(t)
+  const authenticate = t.mock.method(access, 'authenticate')
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  for (let i = 0; i < 60; i++) {
+    const response = await fetch(baseUrl + '/v1/access', {
+      headers: { authorization: 'Bearer synthetic-' + i, 'x-forwarded-for': '192.0.2.' + (i + 1) },
+    })
+    assert.equal(response.status, 401)
+    await response.text()
+  }
+  const headers = { authorization: 'Bearer local-test-token' }
+  const limited = await fetch(baseUrl + '/v1/models', { headers: { authorization: 'Bearer synthetic' } })
+  assert.equal(limited.status, 429)
+  assert.equal(limited.headers.get('retry-after'), '1')
+  const problem = await limited.json()
+  assert.equal(problem.code, 'REQUEST_RATE_LIMITED')
+  assert.equal(problem.retryAfterSeconds, 1)
+  assert.equal(authenticate.mock.callCount(), 60)
+  assert.equal((await fetch(baseUrl + '/v1/access', { headers })).status, 429)
+  assert.equal((await fetch(baseUrl + '/health')).status, 200)
+  assert.equal(connections.length, 0)
+  t.mock.timers.tick(1000)
+  assert.equal((await fetch(baseUrl + '/v1/access', { headers })).status, 200)
+})
+
 test('local access controls and strict input validation', async (t) => {
   const { baseUrl, client, connections } = await fixture(t)
   assert.equal((await fetch(baseUrl + '/v1/models')).status, 401)

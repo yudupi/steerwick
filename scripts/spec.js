@@ -548,7 +548,7 @@ function endpoint(method, path, operationId, summary, returns, options = {}) {
           },
         },
         description:
-          '400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.',
+          '400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.',
       },
     },
   }
@@ -1011,7 +1011,7 @@ const spec = {
     title: 'Steerwick',
     version: '1.9.0',
     description:
-      'Start, monitor and steer agents from your own applications. Steerwick runs on your computer and connects to the Codex CLI with your ChatGPT plan or a local Ollama model. Run `npm run --silent token -- create demo discovery:read,runs:create,runs:read` in a private terminal and paste the token value into **Authorize**. Use `GET /v1/access` to inspect your grants. A token defaults to read-only. For edits, set STEERWICK_SANDBOX=workspace-write at startup and issue the token with `--workspace /absolute/path --sandbox workspace-write` under an allowed server root. For a quota display use `npm run --silent token create dashboard` and copy only the token field. Visit [the local dashboard](/dashboard) for monitoring. Check GET /v1/capabilities for readiness. Never paste an OpenAI key or a ChatGPT credential. Use GET /v1/providers and GET /v1/models to choose a provider and model. GET /v1/session requires an OpenAI login.',
+      'Start, monitor and steer agents from your own applications. Steerwick runs on your computer and connects to the Codex CLI with your ChatGPT plan or a local Ollama model. Run `npm run --silent token -- create demo discovery:read,runs:create,runs:read` in a private terminal and paste the token value into **Authorize**. Use `GET /v1/access` to inspect your grants. Protected endpoints share 60 requests per one-second window per server, including failed authentication. On `REQUEST_RATE_LIMITED` (HTTP 429), wait for `Retry-After` before retrying. A token defaults to read-only. For edits, set STEERWICK_SANDBOX=workspace-write at startup and issue the token with `--workspace /absolute/path --sandbox workspace-write` under an allowed server root. For a quota display use `npm run --silent token create dashboard` and copy only the token field. Visit [the local dashboard](/dashboard) for monitoring. Check GET /v1/capabilities for readiness. Never paste an OpenAI key or a ChatGPT credential. Use GET /v1/providers and GET /v1/models to choose a provider and model. GET /v1/session requires an OpenAI login.',
   },
   servers: [{ url: '/' }],
   security: [{ localToken: [] }],

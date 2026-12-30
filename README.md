@@ -467,6 +467,8 @@ For **POST /v1/runs**, generate an optional `Idempotency-Key` header once per lo
 
 `waitSeconds` controls the HTTP wait. `requestTimeoutSeconds` controls each manual request. `executionTimeoutSeconds` counts from the successful turn start, including approval waits. On expiry, the service closes pending requests, interrupts the turn and allows three seconds for completion before closing the worker. The final status is `timed_out`. Cancellation cannot roll back tool actions.
 
+All apps on one server share a limit of 60 requests per one-second window to protected routes, including failed authentication attempts. HTTP 429 with `REQUEST_RATE_LIMITED` means the request was rejected before authentication. Wait for `Retry-After` before retrying. An open event stream counts once when it connects.
+
 Six runs can execute at once. Two additional CLI slots serve discovery and one serves quota. There is no waiting queue. For HTTP 429, inspect `code` for the cause and honor `Retry-After` when present. Errors include `error`, `code` and optional `retryAfterSeconds`. A failed run can include `errorCode`.
 
 ## API

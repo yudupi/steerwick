@@ -4,6 +4,7 @@ import { Starts } from './idempotency.js'
 import { defaultCode } from './problem.js'
 import { capabilities } from './capabilities.js'
 import multipart from '@fastify/multipart'
+import rateLimit from '@fastify/rate-limit'
 import { maxBytes } from './inputs.js'
 import Fastify from 'fastify'
 import { timingSafeEqual } from 'node:crypto'
@@ -150,6 +151,25 @@ export function build({ runs, token, instance, access }) {
   })
   app.addHook('preClose', async () => runs.quota.close())
   app.register(multipart, { limits: { files: 1, fields: 0, parts: 2, fileSize: maxBytes } })
+  // One shared bucket bounds work even when callers rotate tokens or forwarded addresses.
+  // Use the hook explicitly here so it runs before the token file lookup and body parsing.
+  app.register(rateLimit, {
+    global: false,
+    max: 60,
+    timeWindow: 1000,
+    keyGenerator: () => 'loopback',
+    errorResponseBuilder: (_, { ttl }) =>
+      new Problem(
+        429,
+        'Too many API requests.',
+        'REQUEST_RATE_LIMITED',
+        Math.max(1, Math.ceil(ttl / 1000)),
+      ),
+  })
+  let checkRate
+  app.after(() => {
+    checkRate = app.rateLimit()
+  })
   const starts = new Starts(runs)
   const expected = Buffer.from('Bearer ' + token)
   app.addHook('onRequest', async (req, reply) => {
@@ -169,6 +189,7 @@ export function build({ runs, token, instance, access }) {
       throw new Problem(403, 'Only local, same-origin access is allowed.')
     const { protected: required, scope } = req.routeOptions.config
     if (required) {
+      await checkRate(req, reply)
       const header = req.headers.authorization ?? ''
       const supplied = Buffer.from(header)
       if (expected.length === supplied.length && timingSafeEqual(expected, supplied)) {

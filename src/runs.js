@@ -701,7 +701,7 @@ export class Runs {
     const clientId = client.id ?? client
     const { info } = this.get(id, client)
     if (!info.finishedAt || this.resuming.has(info.threadId)) throw new Problem(409, 'Run is active.')
-    this.history.delete(id, clientId, deleteLog)
+    this.history.delete(info.id, clientId, deleteLog)
     this.records.delete(id)
     return { deleted: true }
   }

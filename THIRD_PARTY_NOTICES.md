@@ -13,6 +13,9 @@ Runtime dependencies from the npm lockfile, including optional platform packages
 | [@fastify/merge-json-schemas](https://www.npmjs.com/package/@fastify/merge-json-schemas/v/0.2.2) | 0.2.2 | MIT |
 | [@fastify/multipart](https://www.npmjs.com/package/@fastify/multipart/v/9.4.0) | 9.4.0 | MIT |
 | [@fastify/proxy-addr](https://www.npmjs.com/package/@fastify/proxy-addr/v/5.1.3) | 5.1.3 | MIT |
+| [@fastify/rate-limit](https://www.npmjs.com/package/@fastify/rate-limit/v/11.3.1) | 11.3.1 | MIT |
+| [fastify-plugin](https://www.npmjs.com/package/fastify-plugin/v/6.0.1) | 6.0.1 | MIT |
+| [@lukeed/ms](https://www.npmjs.com/package/@lukeed/ms/v/2.0.2) | 2.0.2 | MIT |
 | [@napi-rs/canvas](https://www.npmjs.com/package/@napi-rs/canvas/v/1.2.1) | 1.2.1 | MIT |
 | [@napi-rs/canvas-android-arm64](https://www.npmjs.com/package/@napi-rs/canvas-android-arm64/v/1.2.1) | 1.2.1 | MIT |
 | [@napi-rs/canvas-darwin-arm64](https://www.npmjs.com/package/@napi-rs/canvas-darwin-arm64/v/1.2.1) | 1.2.1 | MIT |
@@ -46,6 +49,7 @@ Runtime dependencies from the npm lockfile, including optional platform packages
 | [fastq](https://www.npmjs.com/package/fastq/v/1.20.5) | 1.20.5 | ISC |
 | [fflate](https://www.npmjs.com/package/fflate/v/0.8.4) | 0.8.4 | MIT |
 | [find-my-way](https://www.npmjs.com/package/find-my-way/v/9.11.0) | 9.11.0 | MIT |
+| [ip-address](https://www.npmjs.com/package/ip-address/v/10.7.8) | 10.7.8 | MIT |
 | [ipaddr.js](https://www.npmjs.com/package/ipaddr.js/v/2.5.0) | 2.5.0 | MIT |
 | [json-schema-ref-resolver](https://www.npmjs.com/package/json-schema-ref-resolver/v/3.0.1) | 3.0.1 | MIT |
 | [json-schema-traverse](https://www.npmjs.com/package/json-schema-traverse/v/1.0.0) | 1.0.0 | MIT |

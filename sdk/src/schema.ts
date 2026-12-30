@@ -1011,7 +1011,7 @@ export interface operations {
                     "application/json": components["schemas"]["Monitor"];
                 };
             };
-            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
+            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
             default: {
                 headers: {
                     /** @description Minimum delay in seconds when a retry is appropriate. */
@@ -1042,7 +1042,7 @@ export interface operations {
                     "application/json": components["schemas"]["Capabilities"];
                 };
             };
-            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
+            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
             default: {
                 headers: {
                     /** @description Minimum delay in seconds when a retry is appropriate. */
@@ -1101,7 +1101,7 @@ export interface operations {
                     "application/json": components["schemas"]["QuotaHistory"];
                 };
             };
-            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
+            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
             default: {
                 headers: {
                     /** @description Minimum delay in seconds when a retry is appropriate. */
@@ -1132,7 +1132,7 @@ export interface operations {
                     "application/json": components["schemas"]["Deleted"];
                 };
             };
-            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
+            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
             default: {
                 headers: {
                     /** @description Minimum delay in seconds when a retry is appropriate. */
@@ -1165,7 +1165,7 @@ export interface operations {
                     "application/json": components["schemas"]["Run"];
                 };
             };
-            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
+            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
             default: {
                 headers: {
                     /** @description Minimum delay in seconds when a retry is appropriate. */
@@ -1200,7 +1200,7 @@ export interface operations {
                     "application/json": components["schemas"]["Deleted"];
                 };
             };
-            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
+            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
             default: {
                 headers: {
                     /** @description Minimum delay in seconds when a retry is appropriate. */
@@ -1231,7 +1231,7 @@ export interface operations {
                     "application/json": components["schemas"]["Access"];
                 };
             };
-            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
+            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
             default: {
                 headers: {
                     /** @description Minimum delay in seconds when a retry is appropriate. */
@@ -1262,7 +1262,7 @@ export interface operations {
                     "application/json": components["schemas"]["Health"];
                 };
             };
-            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
+            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
             default: {
                 headers: {
                     /** @description Minimum delay in seconds when a retry is appropriate. */
@@ -1293,7 +1293,7 @@ export interface operations {
                     "application/json": components["schemas"]["Session"];
                 };
             };
-            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
+            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
             default: {
                 headers: {
                     /** @description Minimum delay in seconds when a retry is appropriate. */
@@ -1346,7 +1346,7 @@ export interface operations {
                     "application/json": components["schemas"]["Quota"];
                 };
             };
-            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
+            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
             default: {
                 headers: {
                     /** @description Minimum delay in seconds when a retry is appropriate. */
@@ -1386,7 +1386,7 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
+            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
             default: {
                 headers: {
                     /** @description Minimum delay in seconds when a retry is appropriate. */
@@ -1417,7 +1417,7 @@ export interface operations {
                     "application/json": components["schemas"]["Providers"];
                 };
             };
-            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
+            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
             default: {
                 headers: {
                     /** @description Minimum delay in seconds when a retry is appropriate. */
@@ -1451,7 +1451,7 @@ export interface operations {
                     "application/json": components["schemas"]["Models"];
                 };
             };
-            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
+            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
             default: {
                 headers: {
                     /** @description Minimum delay in seconds when a retry is appropriate. */
@@ -1482,7 +1482,7 @@ export interface operations {
                     "application/json": components["schemas"]["Skills"];
                 };
             };
-            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
+            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
             default: {
                 headers: {
                     /** @description Minimum delay in seconds when a retry is appropriate. */
@@ -1513,7 +1513,7 @@ export interface operations {
                     "application/json": components["schemas"]["Integrations"];
                 };
             };
-            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
+            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
             default: {
                 headers: {
                     /** @description Minimum delay in seconds when a retry is appropriate. */
@@ -1551,7 +1551,7 @@ export interface operations {
                     "application/json": components["schemas"]["Upload"];
                 };
             };
-            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
+            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
             default: {
                 headers: {
                     /** @description Minimum delay in seconds when a retry is appropriate. */
@@ -1584,7 +1584,7 @@ export interface operations {
                     "application/json": components["schemas"]["Deleted"];
                 };
             };
-            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
+            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
             default: {
                 headers: {
                     /** @description Minimum delay in seconds when a retry is appropriate. */
@@ -1615,7 +1615,7 @@ export interface operations {
                     "application/json": components["schemas"]["Runs"];
                 };
             };
-            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
+            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
             default: {
                 headers: {
                     /** @description Minimum delay in seconds when a retry is appropriate. */
@@ -1693,7 +1693,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
+            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
             default: {
                 headers: {
                     /** @description Minimum delay in seconds when a retry is appropriate. */
@@ -1726,7 +1726,7 @@ export interface operations {
                     "application/json": components["schemas"]["Requests"];
                 };
             };
-            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
+            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
             default: {
                 headers: {
                     /** @description Minimum delay in seconds when a retry is appropriate. */
@@ -1764,7 +1764,7 @@ export interface operations {
                     "application/json": components["schemas"]["RunResponse"];
                 };
             };
-            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
+            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
             default: {
                 headers: {
                     /** @description Minimum delay in seconds when a retry is appropriate. */
@@ -1806,7 +1806,7 @@ export interface operations {
                     "application/json": components["schemas"]["RunResponse"];
                 };
             };
-            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
+            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
             default: {
                 headers: {
                     /** @description Minimum delay in seconds when a retry is appropriate. */
@@ -1839,7 +1839,7 @@ export interface operations {
                     "application/json": components["schemas"]["RunResponse"];
                 };
             };
-            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
+            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
             default: {
                 headers: {
                     /** @description Minimum delay in seconds when a retry is appropriate. */
@@ -1875,7 +1875,7 @@ export interface operations {
                     "application/json": components["schemas"]["Events"];
                 };
             };
-            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
+            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
             default: {
                 headers: {
                     /** @description Minimum delay in seconds when a retry is appropriate. */
@@ -1914,7 +1914,7 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
+            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
             default: {
                 headers: {
                     /** @description Minimum delay in seconds when a retry is appropriate. */

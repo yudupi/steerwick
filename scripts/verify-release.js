@@ -45,13 +45,17 @@ try {
   writeFileSync(
     join(temp, 'consumer.ts'),
     `
-    import { SteerwickClient, type Run, type Start } from 'steerwick-client'
+    import { SteerwickClient, type Run, type RunReceipt, type RunResponse, type Start } from 'steerwick-client'
     const client = new SteerwickClient({token: 'fixture'})
     export async function example(input: Start): Promise<Run> {
       const caps = await client.getCapabilities()
       const {workspace, sandbox} = await client.getAccess()
       const occupied: number = (await client.getMonitor()).occupied
-      const run = await client.startRun({...input, workspace, sandbox, executionTimeoutSeconds: caps.maxRunSeconds}, {}, {idempotencyKey:'example'})
+      const run: RunResponse = await client.startRun({...input, workspace, sandbox, executionTimeoutSeconds: caps.maxRunSeconds}, {}, {idempotencyKey:'example'})
+      if (!('threadId' in run)) {
+        const receipt: RunReceipt = run
+        throw new Error('The token needs runs:read for ' + receipt.id)
+      }
       for await (const event of client.streamEvents(run.id, {maxRetries:1})) console.log(event.seq)
       return client.getRun(run.id)
     }

@@ -13,6 +13,10 @@ npm run --silent token create notes discovery:read,runs:create,runs:read,runs:st
 
 Supply only the returned token value via the trusted backend environment variable `STEERWICK_TOKEN`. A separate display credential can be created with `npm run --silent token create dashboard quota:read,monitor:read`. Never supply a ChatGPT credential or OpenAI API key.
 
+## Run responses
+
+`start_run`, `start_run_with_files`, `steer_run`, `cancel_run` and `respond_to_request` return `schema.RunResponse`. With `runs:read` the app gets a full `schema.Run`. Otherwise a successful operation returns a `schema.RunReceipt` with only `id`, `provider`, `status`, `startedAt` and optional `finishedAt`, even after a wait or retry. Check `"threadId" in response` before reading full run fields. Give `client.run()` both `runs:create` and `runs:read`. With create-only access use `start_run` because the polling helper would receive HTTP 403 after starting work.
+
 ## Discover and run
 
 ```python

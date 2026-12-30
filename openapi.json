@@ -934,7 +934,7 @@
       "post": {
         "operationId": "startRun",
         "summary": "Start a new Codex turn",
-        "description": "**Workspace and sandbox**\n\nCheck `GET /v1/access` with the same token. Omit both fields for the app defaults. Set `workspace` to an existing child such as `drafts` and `sandbox` to `read-only` or `workspace-write`. For multipart put both inside `options`. Access outside the grant returns 403. A saved thread keeps its directory and can only reduce permissions. The response includes the effective settings.\n\n**Choose a provider**\n\nNew runs default to `openai` (ChatGPT subscription). Choose `ollama` for local inference. Use `GET /v1/models?provider=ollama` for model IDs and efforts. Ollama runs disable connected app mentions and web search. Saved threads stay on their original provider.\n\n**Ollama context window**\n\nSet `contextWindow` in tokens for this request only. Omit for the usual 65,536 tokens or the smaller model limit. Values above `maxContextWindow` and OpenAI overrides return HTTP 400. For multipart, include it in `options`.\n\n**Attach files in one request**\n\nChoose `multipart/form-data` in the request body dropdown. Enter a prompt, select one or more files under **files**, and click **Execute**. No upload ID is needed. Set `waitSeconds` to 30 to wait up to 30 seconds for a response.\n\nOptional **options** accepts the JSON run settings except `prompt`, for example `{\"provider\":\"ollama\",\"model\":\"gemma4:12b\",\"effort\":\"None\",\"contextWindow\":131072}`. Use the **application/json** examples below as templates.\n\n**Reuse an upload with application/json**\n\n1. Send one file to `POST /v1/uploads` and copy the response `id`.\n2. Choose **Use an uploaded file** in Examples. Replace the sample UUID in `attachments[0].uploadId` with that `id`. Add one object per file.\n3. Click **Execute** before `expiresAt` (default 15 minutes after upload).\n\nOnly previously uploaded files need `uploadId`. Inline text and base64 attachments omit it. For a prompt alone, omit `attachments`.\n\nRuns are non-interactive unless you choose manual. For a test, check that GET /v1/access shows manualRequests=true, choose Manual approval test, set waitSeconds to 30, then Execute. Copy the run id to GET /v1/runs/{id}/requests. Check the full command before responding. Choose Decline for the first test. This uses one real Codex turn. Set persist to save a thread for continuation.\n\nRequired local scope: runs:create. Runs and uploads belong to the calling client.",
+        "description": "**Workspace and sandbox**\n\nCheck `GET /v1/access` with the same token. Omit both fields for the app defaults. Set `workspace` to an existing child such as `drafts` and `sandbox` to `read-only` or `workspace-write`. For multipart put both inside `options`. Access outside the grant returns 403. A saved thread keeps its directory and can only reduce permissions. The response includes the effective settings.\n\n**Choose a provider**\n\nNew runs default to `openai` (ChatGPT subscription). Choose `ollama` for local inference. Use `GET /v1/models?provider=ollama` for model IDs and efforts. Ollama runs disable connected app mentions and web search. Saved threads stay on their original provider.\n\n**Ollama context window**\n\nSet `contextWindow` in tokens for this request only. Omit for the usual 65,536 tokens or the smaller model limit. Values above `maxContextWindow` and OpenAI overrides return HTTP 400. For multipart, include it in `options`.\n\n**Attach files in one request**\n\nChoose `multipart/form-data` in the request body dropdown. Enter a prompt, select one or more files under **files**, and click **Execute**. No upload ID is needed. Set `waitSeconds` to 30 to wait up to 30 seconds for a response.\n\nOptional **options** accepts the JSON run settings except `prompt`, for example `{\"provider\":\"ollama\",\"model\":\"gemma4:12b\",\"effort\":\"None\",\"contextWindow\":131072}`. Use the **application/json** examples below as templates.\n\n**Reuse an upload with application/json**\n\n1. Send one file to `POST /v1/uploads` and copy the response `id`.\n2. Choose **Use an uploaded file** in Examples. Replace the sample UUID in `attachments[0].uploadId` with that `id`. Add one object per file.\n3. Click **Execute** before `expiresAt` (default 15 minutes after upload).\n\nOnly previously uploaded files need `uploadId`. Inline text and base64 attachments omit it. For a prompt alone, omit `attachments`.\n\nRuns are non-interactive unless you choose manual. For a test, check that GET /v1/access shows manualRequests=true, choose Manual approval test, set waitSeconds to 30, then Execute. Copy the run id to GET /v1/runs/{id}/requests. Check the full command before responding. Choose Decline for the first test. This uses one real Codex turn. Set persist to save a thread for continuation.\n\nRequired local scope: runs:create. Runs and uploads belong to the calling client.\n\nWithout runs:read the response is a RunReceipt containing only id, provider, status, startedAt and optional finishedAt. Waiting or retrying a request does not grant access to results.",
         "tags": [
           "Runs"
         ],
@@ -965,21 +965,21 @@
         ],
         "responses": {
           "200": {
-            "description": "Run",
+            "description": "RunResponse",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Run"
+                  "$ref": "#/components/schemas/RunResponse"
                 }
               }
             }
           },
           "202": {
-            "description": "Run",
+            "description": "RunResponse",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Run"
+                  "$ref": "#/components/schemas/RunResponse"
                 }
               }
             }
@@ -1313,7 +1313,7 @@
       "post": {
         "operationId": "respondToRequest",
         "summary": "Approve once, decline or answer a pending request",
-        "description": "Use the run ID for id and the pending request ID for requestId. In the test choose Decline, then check GET /v1/runs/{id}/events for request.declined. To answer a question use the actual question IDs. Approvals can allow commands beyond the sandbox. Duplicate, expired and stale replies fail with 409.\n\nRequired local scope: requests:respond. Runs and uploads belong to the calling client.",
+        "description": "Use the run ID for id and the pending request ID for requestId. In the test choose Decline, then check GET /v1/runs/{id}/events for request.declined. To answer a question use the actual question IDs. Approvals can allow commands beyond the sandbox. Duplicate, expired and stale replies fail with 409.\n\nRequired local scope: requests:respond. Runs and uploads belong to the calling client.\n\nWithout runs:read the response is a RunReceipt containing only id, provider, status, startedAt and optional finishedAt. Waiting or retrying a request does not grant access to results.",
         "tags": [
           "Runs"
         ],
@@ -1339,11 +1339,11 @@
         ],
         "responses": {
           "200": {
-            "description": "Run",
+            "description": "RunResponse",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Run"
+                  "$ref": "#/components/schemas/RunResponse"
                 }
               }
             }
@@ -1408,7 +1408,7 @@
       "post": {
         "operationId": "steerRun",
         "summary": "Add an instruction to the active turn",
-        "description": "Returns when Codex accepts the instruction. Use while status is running.\n\nRequired local scope: runs:steer. Runs and uploads belong to the calling client.",
+        "description": "Returns when Codex accepts the instruction. Use while status is running.\n\nRequired local scope: runs:steer. Runs and uploads belong to the calling client.\n\nWithout runs:read the response is a RunReceipt containing only id, provider, status, startedAt and optional finishedAt. Waiting or retrying a request does not grant access to results.",
         "tags": [
           "Runs"
         ],
@@ -1425,11 +1425,11 @@
         ],
         "responses": {
           "200": {
-            "description": "Run",
+            "description": "RunResponse",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Run"
+                  "$ref": "#/components/schemas/RunResponse"
                 }
               }
             }
@@ -1474,7 +1474,7 @@
       "post": {
         "operationId": "cancelRun",
         "summary": "Request interruption of an active turn",
-        "description": "Required local scope: runs:cancel. Runs and uploads belong to the calling client.",
+        "description": "Required local scope: runs:cancel. Runs and uploads belong to the calling client.\n\nWithout runs:read the response is a RunReceipt containing only id, provider, status, startedAt and optional finishedAt. Waiting or retrying a request does not grant access to results.",
         "tags": [
           "Runs"
         ],
@@ -1491,11 +1491,11 @@
         ],
         "responses": {
           "202": {
-            "description": "Run",
+            "description": "RunResponse",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Run"
+                  "$ref": "#/components/schemas/RunResponse"
                 }
               }
             }
@@ -3214,6 +3214,61 @@
           "startedAt",
           "lastEventId"
         ]
+      },
+      "RunReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "openai",
+              "ollama"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "cancelling",
+              "completed",
+              "cancelled",
+              "failed",
+              "timed_out",
+              "interrupted"
+            ]
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finishedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "provider",
+          "status",
+          "startedAt"
+        ],
+        "description": "Status acknowledgement for a caller without runs:read. Includes finishedAt only after the run ends."
+      },
+      "RunResponse": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/Run"
+          },
+          {
+            "$ref": "#/components/schemas/RunReceipt"
+          }
+        ],
+        "description": "Owners and apps with runs:read receive a Run. Other authorized callers receive a RunReceipt."
       },
       "Runs": {
         "type": "object",

@@ -375,6 +375,8 @@ export interface paths {
          *     Runs are non-interactive unless you choose manual. For a test, check that GET /v1/access shows manualRequests=true, choose Manual approval test, set waitSeconds to 30, then Execute. Copy the run id to GET /v1/runs/{id}/requests. Check the full command before responding. Choose Decline for the first test. This uses one real Codex turn. Set persist to save a thread for continuation.
          *
          *     Required local scope: runs:create. Runs and uploads belong to the calling client.
+         *
+         *     Without runs:read the response is a RunReceipt containing only id, provider, status, startedAt and optional finishedAt. Waiting or retrying a request does not grant access to results.
          */
         post: operations["startRun"];
         delete?: never;
@@ -419,6 +421,8 @@ export interface paths {
          * @description Use the run ID for id and the pending request ID for requestId. In the test choose Decline, then check GET /v1/runs/{id}/events for request.declined. To answer a question use the actual question IDs. Approvals can allow commands beyond the sandbox. Duplicate, expired and stale replies fail with 409.
          *
          *     Required local scope: requests:respond. Runs and uploads belong to the calling client.
+         *
+         *     Without runs:read the response is a RunReceipt containing only id, provider, status, startedAt and optional finishedAt. Waiting or retrying a request does not grant access to results.
          */
         post: operations["respondToRequest"];
         delete?: never;
@@ -441,6 +445,8 @@ export interface paths {
          * @description Returns when Codex accepts the instruction. Use while status is running.
          *
          *     Required local scope: runs:steer. Runs and uploads belong to the calling client.
+         *
+         *     Without runs:read the response is a RunReceipt containing only id, provider, status, startedAt and optional finishedAt. Waiting or retrying a request does not grant access to results.
          */
         post: operations["steerRun"];
         delete?: never;
@@ -461,6 +467,8 @@ export interface paths {
         /**
          * Request interruption of an active turn
          * @description Required local scope: runs:cancel. Runs and uploads belong to the calling client.
+         *
+         *     Without runs:read the response is a RunReceipt containing only id, provider, status, startedAt and optional finishedAt. Waiting or retrying a request does not grant access to results.
          */
         post: operations["cancelRun"];
         delete?: never;
@@ -918,6 +926,21 @@ export interface components {
             error?: string;
             lastEventId: number;
         };
+        /** @description Status acknowledgement for a caller without runs:read. Includes finishedAt only after the run ends. */
+        RunReceipt: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            provider: "openai" | "ollama";
+            /** @enum {string} */
+            status: "running" | "cancelling" | "completed" | "cancelled" | "failed" | "timed_out" | "interrupted";
+            /** Format: date-time */
+            startedAt: string;
+            /** Format: date-time */
+            finishedAt?: string;
+        };
+        /** @description Owners and apps with runs:read receive a Run. Other authorized callers receive a RunReceipt. */
+        RunResponse: components["schemas"]["Run"] | components["schemas"]["RunReceipt"];
         Runs: {
             runs: components["schemas"]["Run"][];
         };
@@ -1630,22 +1653,22 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Run */
+            /** @description RunResponse */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Run"];
+                    "application/json": components["schemas"]["RunResponse"];
                 };
             };
-            /** @description Run */
+            /** @description RunResponse */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Run"];
+                    "application/json": components["schemas"]["RunResponse"];
                 };
             };
             /** @description The credential lacks runs:create, the workspace is unavailable or outside the grant (WORKSPACE_DENIED), or the requested mode exceeds the permitted sandbox (SANDBOX_DENIED). Login and manual review restrictions also apply. */
@@ -1728,13 +1751,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Run */
+            /** @description RunResponse */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Run"];
+                    "application/json": components["schemas"]["RunResponse"];
                 };
             };
             /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
@@ -1770,13 +1793,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Run */
+            /** @description RunResponse */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Run"];
+                    "application/json": components["schemas"]["RunResponse"];
                 };
             };
             /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
@@ -1803,13 +1826,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Run */
+            /** @description RunResponse */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Run"];
+                    "application/json": components["schemas"]["RunResponse"];
                 };
             };
             /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */

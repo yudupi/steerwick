@@ -14,6 +14,8 @@ export type QuotaEvent = Schema['QuotaEvent'];
 export type QuotaHistory = Schema['QuotaHistory'];
 export type QuotaWindow = Schema['QuotaWindow'];
 export type Run = Schema['Run'];
+export type RunReceipt = Schema['RunReceipt'];
+export type RunResponse = Schema['RunResponse'];
 export type Start = Schema['Start'];
 export type Provider = Schema['Provider'];
 export type ProviderId = Provider['id'];
@@ -145,6 +147,7 @@ export declare class SteerwickClient {
         error?: string;
         lastEventId: number;
     }[]>;
+    /** Without runs:read, mutations return a receipt even when the turn finishes. */
     startRun(body: Start, query?: operations['startRun']['parameters']['query'], options?: StartOptions): Promise<{
         id: string;
         workspace: string;
@@ -175,9 +178,15 @@ export declare class SteerwickClient {
         output?: string;
         error?: string;
         lastEventId: number;
+    } | {
+        id: string;
+        provider: "openai" | "ollama";
+        status: "running" | "cancelling" | "completed" | "cancelled" | "failed" | "timed_out" | "interrupted";
+        startedAt: string;
+        finishedAt?: string;
     }>;
     /** Submit files directly without creating reusable upload IDs. */
-    startRunWithFiles({ prompt, ...options }: Start, files: readonly File[], query?: operations['startRun']['parameters']['query'], request?: StartOptions): Promise<Run>;
+    startRunWithFiles({ prompt, ...options }: Start, files: readonly File[], query?: operations['startRun']['parameters']['query'], request?: StartOptions): Promise<RunResponse>;
     run(body: Start, signal?: AbortSignal): Promise<Run>;
     getRun(id: string, signal?: AbortSignal): Promise<{
         id: string;
@@ -243,6 +252,12 @@ export declare class SteerwickClient {
         output?: string;
         error?: string;
         lastEventId: number;
+    } | {
+        id: string;
+        provider: "openai" | "ollama";
+        status: "running" | "cancelling" | "completed" | "cancelled" | "failed" | "timed_out" | "interrupted";
+        startedAt: string;
+        finishedAt?: string;
     }>;
     listRequests(id: string): Promise<{
         id: string;
@@ -304,6 +319,12 @@ export declare class SteerwickClient {
         output?: string;
         error?: string;
         lastEventId: number;
+    } | {
+        id: string;
+        provider: "openai" | "ollama";
+        status: "running" | "cancelling" | "completed" | "cancelled" | "failed" | "timed_out" | "interrupted";
+        startedAt: string;
+        finishedAt?: string;
     }>;
     cancelRun(id: string): Promise<{
         id: string;
@@ -335,6 +356,12 @@ export declare class SteerwickClient {
         output?: string;
         error?: string;
         lastEventId: number;
+    } | {
+        id: string;
+        provider: "openai" | "ollama";
+        status: "running" | "cancelling" | "completed" | "cancelled" | "failed" | "timed_out" | "interrupted";
+        startedAt: string;
+        finishedAt?: string;
     }>;
     listEvents(id: string, query?: operations['listEvents']['parameters']['query']): Promise<{
         events: components["schemas"]["Activity"][];

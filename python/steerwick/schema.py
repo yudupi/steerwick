@@ -379,6 +379,20 @@ class Run(_RunRequired, total=False):
     error: str
 
 
+class _RunReceiptRequired(TypedDict):
+    id: str
+    provider: Literal["openai", "ollama"]
+    status: Literal["running", "cancelling", "completed", "cancelled", "failed", "timed_out", "interrupted"]
+    startedAt: str
+
+
+class RunReceipt(_RunReceiptRequired, total=False):
+    finishedAt: str
+
+
+RunResponse = Union[Run, RunReceipt]
+
+
 class Runs(TypedDict):
     runs: list[Run]
 

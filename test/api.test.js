@@ -114,7 +114,13 @@ class FakeCodex {
         this.event('turn/started', { turn: { id: 'turn' } })
         if (this.syntheticApproval && this.provider === 'openai')
           this.approval = request(this, commandMethod, { command: 'echo test' })
-        if (this.early) this.complete()
+        if (this.early) {
+          if (params.outputSchema)
+            this.event('item/completed', {
+              item: { id: 'reply', type: 'agentMessage', text: '{"x":"synthetic"}' },
+            })
+          this.complete()
+        }
         return { turn: { id: 'turn', status: 'inProgress' } }
       }
       case 'turn/steer':
@@ -1180,6 +1186,90 @@ test('quota credentials cannot inspect runs or answer requests, revocation close
   await assert.rejects(dashboard.getQuota(), { status: 401 })
 })
 
+function assertReceipt(receipt, expected) {
+  const keys = ['id', 'provider', 'startedAt', 'status']
+  if (expected !== 'running') keys.push('finishedAt')
+  assert.deepEqual(Object.keys(receipt).sort(), keys.sort())
+  assert.equal(receipt.status, expected)
+  assert.equal(receipt.provider, 'openai')
+  assert.ok(receipt.id && receipt.startedAt)
+}
+
+test('create-only receives just a receipt after waits, multipart starts and replays', async (t) => {
+  const { access, baseUrl, connections } = await fixture(t, { early: true })
+  const client = new SteerwickClient({ baseUrl, token: access.create('submit', ['runs:create']).token })
+  const reader = new SteerwickClient({
+    baseUrl,
+    token: access.create('read', ['runs:create', 'runs:read']).token,
+  })
+  const body = {
+    prompt: 'structured',
+    outputSchema: {
+      type: 'object',
+      properties: { x: { type: 'string' } },
+      required: ['x'],
+      additionalProperties: false,
+    },
+  }
+  const key = { idempotencyKey: 'redaction' }
+  const receipt = await client.startRun(body, { waitSeconds: 1 }, key)
+  assertReceipt(receipt, 'completed')
+  assert.deepEqual(await client.startRun(body, {}, key), receipt)
+  assert.deepEqual(await client.startRun(body, { waitSeconds: 1 }, key), receipt)
+  assert.equal(connections.length, 1)
+  await assert.rejects(client.getRun(receipt.id), { status: 403 })
+  await assert.rejects(client.listEvents(receipt.id), { status: 403 })
+  await assert.rejects(reader.getRun(receipt.id), { status: 404 })
+  const direct = await client.startRunWithFiles(body, [new File(['example'], 'test.txt')], {
+    waitSeconds: 1,
+  })
+  assertReceipt(direct, 'completed')
+  const full = await reader.startRun(body, { waitSeconds: 1 }, key)
+  assert.deepEqual(full.result, { x: 'synthetic' })
+  assert.equal(full.output, '{"x":"synthetic"}')
+  assert.deepEqual(await reader.startRun(body, {}, key), full)
+})
+
+test('a waiting create-only POST stays restricted when completion races with a duplicate', async (t) => {
+  const { access, baseUrl, connections } = await fixture(t)
+  const client = new SteerwickClient({ baseUrl, token: access.create('queue', ['runs:create']).token })
+  const key = { idempotencyKey: 'pending' }
+  const body = { prompt: 'wait' }
+  const waiting = client.startRun(body, { waitSeconds: 5 }, key)
+  const receipt = await client.startRun(body, {}, key)
+  assertReceipt(receipt, 'running')
+  connections[0].event('item/completed', { item: { type: 'plan', id: 'plan', text: 'private plan' } })
+  connections[0].complete()
+  const done = await waiting
+  assertReceipt(done, 'completed')
+  assert.equal(receipt.id, done.id)
+  assert.equal(connections.length, 1)
+})
+
+test('steer, review and cancel responses also require runs:read for content', async (t) => {
+  const { access, baseUrl, connections } = await fixture(t, { manualRequests: true })
+  const token = access.create('operator', [
+    'runs:create',
+    'runs:steer',
+    'runs:cancel',
+    'requests:read',
+    'requests:respond',
+  ]).token
+  const client = new SteerwickClient({ baseUrl, token })
+  const receipt = await client.startRun(manual)
+  assertReceipt(receipt, 'running')
+  const rpc = connections[0]
+  rpc.event('item/completed', { item: { id: 'reply', type: 'agentMessage', text: 'private output' } })
+  request(rpc, commandMethod, { command: 'echo example' })
+  const [pending] = await client.listRequests(receipt.id)
+  assertReceipt(
+    await client.respondToRequest(receipt.id, pending.id, { decision: 'decline' }),
+    'running',
+  )
+  assertReceipt(await client.steerRun(receipt.id, 'change focus'), 'running')
+  assertReceipt(await client.cancelRun(receipt.id), 'cancelled')
+})
+
 test('scoped tokens never cross run, stream, upload or thread boundaries', async (t) => {
   const { access, baseUrl, connections } = await fixture(t, { manualRequests: true })
   const a = access.create(
@@ -1322,7 +1412,7 @@ test('ambiguous starts stay blocked per client until key expiry, unkeyed starts 
 test('Python SDK exercises every operation over the shared HTTP fixture', async (t) => {
   const { execFile } = await import('node:child_process')
   const { promisify } = await import('node:util')
-  const { baseUrl, connections } = await fixture(t, {
+  const { baseUrl, connections, access } = await fixture(t, {
     localModels,
     manualRequests: true,
     syntheticApproval: true,
@@ -1331,6 +1421,7 @@ test('Python SDK exercises every operation over the shared HTTP fixture', async 
   await promisify(execFile)(process.env.PYTHON ?? 'python3', ['python/tests/api_consumer.py', baseUrl], {
     env: {
       ...process.env,
+      STEERWICK_TEST_SUBMIT: access.create('submit', ['runs:create', 'runs:cancel']).token,
       PYTHONDONTWRITEBYTECODE: '1',
       PYTHONPATH: process.env.STEERWICK_TEST_PYTHONPATH ?? 'python',
     },

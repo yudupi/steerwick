@@ -17,6 +17,10 @@ const object = (properties, required = Object.keys(properties)) => ({
 })
 const prompt = { ...str, minLength: 1, maxLength: 64000, pattern: '\\S' }
 const one = (...values) => ({ ...str, enum: values })
+const runStatus = {
+  type: 'string',
+  enum: ['running', 'cancelling', 'completed', 'cancelled', 'failed', 'timed_out', 'interrupted'],
+}
 const uuid = { ...str, format: 'uuid' }
 const name = { ...str, minLength: 1, maxLength: 180 }
 const detail = one('auto', 'low', 'high', 'original')
@@ -385,10 +389,7 @@ const schemas = {
       result: { type: 'object', additionalProperties: true },
       model: str,
       effort: str,
-      status: {
-        type: 'string',
-        enum: ['running', 'cancelling', 'completed', 'cancelled', 'failed', 'timed_out', 'interrupted'],
-      },
+      status: runStatus,
       startedAt: time,
       finishedAt: time,
       output: str,
@@ -409,6 +410,21 @@ const schemas = {
       'lastEventId',
     ],
   ),
+  RunReceipt: {
+    ...object({ id: uuid, provider, status: runStatus, startedAt: time, finishedAt: time }, [
+      'id',
+      'provider',
+      'status',
+      'startedAt',
+    ]),
+    description:
+      'Status acknowledgement for a caller without runs:read. Includes finishedAt only after the run ends.',
+  },
+  RunResponse: {
+    oneOf: [ref('Run'), ref('RunReceipt')],
+    description:
+      'Owners and apps with runs:read receive a Run. Other authorized callers receive a RunReceipt.',
+  },
   Runs: object({ runs: array(ref('Run')) }),
   Activity: object(
     {
@@ -552,6 +568,9 @@ function endpoint(method, path, operationId, summary, returns, options = {}) {
             ? ' Runs and uploads belong to the calling client.'
             : ''))
   }
+  if (returns === 'RunResponse')
+    op.description +=
+      '\n\nWithout runs:read the response is a RunReceipt containing only id, provider, status, startedAt and optional finishedAt. Waiting or retrying a request does not grant access to results.'
   if (body)
     op.requestBody = {
       required: true,
@@ -724,7 +743,7 @@ paths['/v1/uploads'].post.requestBody = {
   content: { 'multipart/form-data': { schema: object({ file: { type: 'string', format: 'binary' } }) } },
 }
 endpoint('delete', '/v1/uploads/{id}', 'deleteUpload', 'Remove a cached upload', 'Deleted')
-endpoint('post', '/v1/runs', 'startRun', 'Start a new Codex turn', 'Run', {
+endpoint('post', '/v1/runs', 'startRun', 'Start a new Codex turn', 'RunResponse', {
   code: 202,
   query: ['waitSeconds'],
   body: 'Start',
@@ -899,7 +918,7 @@ paths['/v1/runs'].post.parameters.push({
   description:
     'Optional per-client key for one logical start. Reuse with identical JSON or multipart content for up to 24 hours in this server process. Different input returns 409. After restart check run state before retrying.',
 })
-paths['/v1/runs'].post.responses[200] = response('Run')
+paths['/v1/runs'].post.responses[200] = response('RunResponse')
 endpoint('get', '/v1/runs', 'listRuns', 'List recent runs, newest first', 'Runs')
 endpoint('get', run, 'getRun', 'Check progress and read the final answer', 'Run')
 endpoint('get', run + '/requests', 'listRequests', 'Review pending approvals or questions', 'Requests', {
@@ -911,7 +930,7 @@ endpoint(
   run + '/requests/{requestId}/respond',
   'respondToRequest',
   'Approve once, decline or answer a pending request',
-  'Run',
+  'RunResponse',
   {
     body: 'Decision',
     examples: {
@@ -926,12 +945,12 @@ endpoint(
       'Use the run ID for id and the pending request ID for requestId. In the test choose Decline, then check GET /v1/runs/{id}/events for request.declined. To answer a question use the actual question IDs. Approvals can allow commands beyond the sandbox. Duplicate, expired and stale replies fail with 409.',
   },
 )
-endpoint('post', run + '/steer', 'steerRun', 'Add an instruction to the active turn', 'Run', {
+endpoint('post', run + '/steer', 'steerRun', 'Add an instruction to the active turn', 'RunResponse', {
   body: 'Steering',
   example: { message: 'Focus on the setup steps and keep the answer under 100 words.' },
   description: 'Returns when Codex accepts the instruction. Use while status is running.',
 })
-endpoint('post', run + '/cancel', 'cancelRun', 'Request interruption of an active turn', 'Run', {
+endpoint('post', run + '/cancel', 'cancelRun', 'Request interruption of an active turn', 'RunResponse', {
   code: 202,
 })
 endpoint(

@@ -133,6 +133,14 @@ function stream(run, request, reply) {
   return reply
 }
 
+// Apply the grant after the operation settles, including waits and idempotent
+// replays. Never delete fields from the shared run or pass a live object as a receipt.
+function runResponse(principal, info) {
+  if (principal === 'owner' || principal.scopes.includes('runs:read')) return info
+  const { id, provider, status, startedAt, finishedAt } = info
+  return { id, provider, status, startedAt, finishedAt }
+}
+
 export function build({ runs, token, instance, access }) {
   const app = Fastify({
     // Close idle replacement sockets left by clients cancelling a long-lived stream.
@@ -289,14 +297,19 @@ export function build({ runs, token, instance, access }) {
       const seconds = req.query.waitSeconds
       if (seconds) await runs.get(info.id, req.principal).wait(seconds)
       reply.code(seconds && info.finishedAt ? 200 : 202)
-      return info
+      return runResponse(req.principal, info)
     },
     listRequests: (req) => runs.get(req.params.id, req.principal).requests.list(),
-    respondToRequest: (req) =>
-      runs.get(req.params.id, req.principal).requests.respond(req.params.requestId, req.body),
+    respondToRequest: async (req) =>
+      runResponse(
+        req.principal,
+        await runs.get(req.params.id, req.principal).requests.respond(req.params.requestId, req.body),
+      ),
     getRun: (req) => runs.get(req.params.id, req.principal).info,
-    steerRun: (req) => runs.get(req.params.id, req.principal).steer(req.body),
-    cancelRun: (req) => runs.get(req.params.id, req.principal).cancel(),
+    steerRun: async (req) =>
+      runResponse(req.principal, await runs.get(req.params.id, req.principal).steer(req.body)),
+    cancelRun: async (req) =>
+      runResponse(req.principal, await runs.get(req.params.id, req.principal).cancel()),
     listEvents: (req) => {
       const { after = 0, limit = 100 } = req.query
       const events = runs

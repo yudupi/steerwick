@@ -1,4 +1,5 @@
 """Run only from the local Node fixture with synthetic workers and a temporary database."""
+import os
 import sys
 from contextlib import closing
 from steerwick import SteerwickClient, SteerwickError, schema
@@ -57,3 +58,16 @@ except SteerwickError as exc:
 assert len(client.list_runs()) == 1
 assert client.cancel_run(local["id"])["status"] == "cancelled"
 assert client.delete_quota_history()["deleted"]
+
+
+submitter = SteerwickClient(os.environ["STEERWICK_TEST_SUBMIT"], sys.argv[1], timeout=5)
+receipt = submitter.start_run({"prompt": "submit only"}, idempotency_key="receipt")
+assert set(receipt) == {"id", "status", "startedAt", "provider"}
+cancelled = submitter.cancel_run(receipt["id"])
+assert set(cancelled) == set(receipt) | {"finishedAt"}
+assert submitter.start_run({"prompt": "submit only"}, wait_seconds=1, idempotency_key="receipt") == cancelled
+try:
+    submitter.get_run(receipt["id"])
+    raise AssertionError("Expected result access to be denied")
+except SteerwickError as exc:
+    assert exc.status == 403

@@ -45,7 +45,7 @@ Confirm both synthetic checks pass before using real documents. For OpenAI, chec
 
 ```sh
 npm run up
-curl -fsS http://127.0.0.1:8787/health
+curl --disable --noproxy '*' -fsS http://127.0.0.1:8787/health
 npm run doctor
 ```
 
@@ -132,6 +132,22 @@ A scope allows an API operation. A workspace limits which files the worker can u
 
 `GET /health` is public on loopback. `DELETE /v1/quota/history` requires the owner. There is no grant named `owner` for apps. Each protected operation in [OpenAPI](../openapi.json) records its required grant under `x-required-scope`. Scopes do not imply one another. For example, a client can start work without being able to retrieve its eventual answer.
 
+### Run receipts
+
+A token with only `runs:create` can start work. It receives a `RunReceipt`, even if the model finishes before the POST returns. The same policy applies to multipart submissions, `waitSeconds`, idempotent retries, steering, cancellation and responses to approval requests. Each operation still needs its own grant. An example of a completed receipt follows.
+
+```json
+{
+  "id": "c2e24f90-731b-4c9e-a38b-9e89a64bf283",
+  "provider": "ollama",
+  "status": "completed",
+  "startedAt": "2026-12-29T15:00:00Z",
+  "finishedAt": "2026-12-29T15:00:02Z"
+}
+```
+
+Active receipts omit `finishedAt`. Only the owner for its own runs or the originating app with `runs:read` gets the full `Run`, including available output, plans, structured results, errors, workspace, thread IDs and usage. Polling and event streams require read access. A create-only credential can still invoke tools, change files within its sandbox and consume usage. Treat `requests:read` separately because proposed actions and questions may contain sensitive details.
+
 ### Common combinations
 
 | Application | Scope list |
@@ -165,10 +181,11 @@ npm run --silent token -- create researcher discovery:read,runs:create,runs:read
 
 The token command checks the folder locally and records its physical path. The running server checks its own allowed roots on use. Creating a token cannot add a new server root. When the server already allows the folder you can issue or revoke credentials without restarting.
 
-Set `STEERWICK_TOKEN` in your local app's environment to the reporter's token value. To inspect the effective configuration without a model call, use the same app credential that will start the run.
+Set `STEERWICK_TOKEN` in your local app's environment to the reporter's token value. Keep shell tracing off. The curl examples read the header from standard input and bypass proxies and local curl configuration. To inspect the effective configuration without a model call, use the same app credential that will start the run.
 
 ```sh
-curl -fsS -H "Authorization: Bearer $STEERWICK_TOKEN" \
+printf 'Authorization: Bearer %s\n' "$STEERWICK_TOKEN" |
+  curl --disable --noproxy '*' -H @- -fsS \
   http://127.0.0.1:8787/v1/access
 ```
 
@@ -217,8 +234,8 @@ The following calls use Ollama. Change the provider to `openai` to use eligible 
 
 ```sh
 base=http://127.0.0.1:8787
-curl -fsS "$base/v1/runs?waitSeconds=30" \
-  -H "Authorization: Bearer $STEERWICK_TOKEN" \
+printf 'Authorization: Bearer %s\n' "$STEERWICK_TOKEN" |
+  curl --disable --noproxy '*' -H @- -fsS "$base/v1/runs?waitSeconds=30" \
   -H 'Content-Type: application/json' \
   -d '{"provider":"ollama","workspace":"drafts","sandbox":"workspace-write","prompt":"Create a new outline.md with three headings. Leave an existing file unchanged."}'
 ```
@@ -226,14 +243,14 @@ curl -fsS "$base/v1/runs?waitSeconds=30" \
 For an attachment, keep the prompt separate and put settings in the JSON `options` field.
 
 ```sh
-curl -fsS "$base/v1/runs?waitSeconds=30" \
-  -H "Authorization: Bearer $STEERWICK_TOKEN" \
+printf 'Authorization: Bearer %s\n' "$STEERWICK_TOKEN" |
+  curl --disable --noproxy '*' -H @- -fsS "$base/v1/runs?waitSeconds=30" \
   -F 'prompt=Compare the attached notes with outline.md. Report missing topics.' \
   -F 'files=@examples/notes/sample.md' \
   -F 'options={"provider":"ollama","workspace":"drafts","sandbox":"read-only"}'
 ```
 
-HTTP 202 means work is still pending. Save the ID and poll `GET /v1/runs/{id}` or stream `GET /v1/runs/{id}/stream`. For HTTP 200, inspect `status` to distinguish completion from failure, cancellation or timeout. Check the actual file before treating an edit as successful.
+HTTP 202 acknowledges a submission. Check the returned status because the run may already have finished. Save the ID and poll `GET /v1/runs/{id}` or stream `GET /v1/runs/{id}/stream`. For HTTP 200, inspect `status` to distinguish completion from failure, cancellation or timeout. Check the actual file before treating an edit as successful.
 
 ## Build a client
 

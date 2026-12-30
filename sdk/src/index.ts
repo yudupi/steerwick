@@ -13,6 +13,8 @@ export type QuotaEvent = Schema['QuotaEvent']
 export type QuotaHistory = Schema['QuotaHistory']
 export type QuotaWindow = Schema['QuotaWindow']
 export type Run = Schema['Run']
+export type RunReceipt = Schema['RunReceipt']
+export type RunResponse = Schema['RunResponse']
 export type Start = Schema['Start']
 export type Provider = Schema['Provider']
 export type ProviderId = Provider['id']
@@ -153,6 +155,7 @@ export class SteerwickClient {
   async listRuns() {
     return unpack(await this.api.GET('/v1/runs')).runs
   }
+  /** Without runs:read, mutations return a receipt even when the turn finishes. */
   async startRun(
     body: Start,
     query: operations['startRun']['parameters']['query'] = {},
@@ -172,7 +175,7 @@ export class SteerwickClient {
     files: readonly File[],
     query: operations['startRun']['parameters']['query'] = {},
     request: StartOptions = {},
-  ): Promise<Run> {
+  ): Promise<RunResponse> {
     const body = {
       prompt,
       options: JSON.stringify(options),

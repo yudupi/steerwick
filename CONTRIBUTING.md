@@ -12,10 +12,18 @@ npm run generate
 git diff --exit-code -- openapi.json sdk/src/schema.ts sdk/dist python/steerwick/schema.py
 npm test
 npm run test:python
-python -m pip install build "setuptools>=77" wheel
+python -m pip install build==1.6.1 setuptools==84.2.1 wheel==0.48.0 packaging==26.4 pyproject_hooks==1.3.3
 python scripts/verify-python.py
 npm run verify:release
 ```
+
+The Node 24 job also runs `npm audit --audit-level=high` and `npm run check:isolation` using an isolated installation of the official Codex CLI 0.180.0. A separate job scans all fetched history on pushes and pull requests. To check locally, use Gitleaks 8.30.1 from the project root.
+
+```sh
+gitleaks git --config .gitleaks.toml --log-opts="--all --full-history" --redact=100 --no-banner .
+```
+
+Keep reports redacted. If the scan flags a real secret, revoke it and coordinate private cleanup before publishing. The custom rules cover current and legacy app tokens and 64-character hexadecimal owner credentials. The scanner also checks its built-in patterns.
 
 Edit `scripts/spec.js` for contract changes. Update the server, both SDKs, examples and tests together. Include the regenerated contract, types and SDK distribution in the same change. The diff check above assumes generated changes are committed. Document changed defaults in the developer guide.
 

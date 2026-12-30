@@ -106,7 +106,7 @@ cd steerwick
    ```sh
    npm run check:isolation && npm run up
    npm run doctor
-   curl -fsS http://127.0.0.1:8787/health
+   curl --disable --noproxy '*' -fsS http://127.0.0.1:8787/health
    ```
 
    Look for both isolation checks to pass and a health response of `{"status":"ok"}`. If isolation fails, stop and [check your environment](#troubleshooting-on-macos). Doctor can check both providers. Only your chosen provider needs to be ready.
@@ -140,7 +140,7 @@ npm run --silent token create quickstart discovery:read,runs:create,runs:read,ru
 }
 ```
 
-HTTP 200 indicates a terminal result. Read `status` and `output`. For HTTP 202, copy the returned `id` into **GET /v1/runs/{id}** to follow the same run. [Build your first client with curl and a scoped credential](docs/first-app.md).
+HTTP 200 indicates a terminal result. With the quickstart grants, read `status` and, on success, `output`. For HTTP 202, copy the returned `id` into **GET /v1/runs/{id}** to follow the same run. [Build your first client with curl and a scoped credential](docs/first-app.md).
 
 Open the [dashboard](http://127.0.0.1:8787/dashboard) and choose **Preview with sample data** without a token, or [create a read-only monitoring token](#local-monitoring-dashboard). The quickstart token has no monitoring permissions.
 
@@ -163,6 +163,8 @@ npm run --silent token -- --help
 
 Save just the returned `token` value in your trusted backend's secret store. The examples below use the `STEERWICK_TOKEN` environment variable. New app tokens begin with `sw_`. Pass the whole value as a bearer token. [Capture a token directly in a shell](docs/developer-guide.md#create-and-manage-tokens) or use your application's secret manager. Keep the `id` for revocation. Listing shows grants without revealing credentials.
 
+For the curl examples, disable shell tracing and keep the token in a private shell variable. The examples pass the header through standard input and bypass proxy settings and curl configuration files. Use the helper only with the loopback server.
+
 ### Personal app grants
 
 | Grant | What the app can do |
@@ -179,6 +181,8 @@ Save just the returned `token` value in your trusted backend's secret store. The
 | `quota:read` | Read OpenAI subscription quota, stream updates and query history |
 | `monitor:read` | See aggregate activity across local clients |
 
+**Reading results requires `runs:read`.** With `runs:create` alone, a POST returns a `RunReceipt` containing `id`, `provider`, `status`, `startedAt` and, once finished, `finishedAt`. This also applies to waiting requests and retries. Steering, cancelling or responding to a request without read access returns the same limited fields. Give a trusted app both `runs:create` and `runs:read` if it needs answers. [See the complete response rules](docs/developer-guide.md#run-receipts).
+
 Omitting the scope list grants only `quota:read`. An explicit list replaces the default. Each operation in Swagger lists its required scope. Runs, approvals and uploaded files belong to the credential that created them. Owner access is reserved for administration, including clearing quota history.
 
 Use `npm run --silent token -- revoke CLIENT_ID` to block future access and end streams. Revocation does not cancel work already started. See [token examples and combinations](docs/developer-guide.md#choose-grants).
@@ -186,7 +190,8 @@ Use `npm run --silent token -- revoke CLIENT_ID` to block future access and end 
 ### Check effective access
 
 ```sh
-curl -fsS -H "Authorization: Bearer $STEERWICK_TOKEN" \
+printf 'Authorization: Bearer %s\n' "$STEERWICK_TOKEN" |
+  curl --disable --noproxy '*' -H @- -fsS \
   http://127.0.0.1:8787/v1/access
 ```
 
@@ -284,13 +289,16 @@ Both providers use the global Codex CLI and the same local bearer token. In [Swa
 
 ```sh
 base=http://127.0.0.1:8787
-auth="Authorization: Bearer $STEERWICK_TOKEN"
-curl -sS -H "$auth" "$base/v1/providers"
-curl -sS -H "$auth" "$base/v1/models?provider=openai"
-curl -sS -H "$auth" "$base/v1/models?provider=ollama"
-curl -sS -H "$auth" "$base/v1/runs?waitSeconds=90" -H 'Content-Type: application/json' \
+steerwick_curl() {
+  printf 'Authorization: Bearer %s\n' "$STEERWICK_TOKEN" |
+    curl --disable --noproxy '*' -H @- "$@"
+}
+steerwick_curl -sS "$base/v1/providers"
+steerwick_curl -sS "$base/v1/models?provider=openai"
+steerwick_curl -sS "$base/v1/models?provider=ollama"
+steerwick_curl -sS "$base/v1/runs?waitSeconds=90" -H 'Content-Type: application/json' \
   -d '{"provider":"ollama","model":"nemotron-3.5-bolt:e4b","effort":"None","prompt":"What is 16 + 27?"}'
-curl -sS -H "$auth" "$base/v1/runs?waitSeconds=90" \
+steerwick_curl -sS "$base/v1/runs?waitSeconds=90" \
   -F 'prompt=Summarize the attached document.' -F 'files=@report.pdf' \
   -F 'options={"provider":"ollama","model":"gemma4:12b","effort":"None"}'
 ```
@@ -332,8 +340,8 @@ For OpenAI, the CLI's live `model/list` response drives both discovery and valid
 In [Swagger](http://127.0.0.1:8787/docs#/Runs/startRun), open **POST /v1/runs** and select **multipart/form-data** in the request body menu. Enter a prompt, use the **files** picker, and click **Execute**. You can leave **options** blank or enter a JSON object with any optional run settings from the **Start** schema. Keep the prompt in its own field. Set `waitSeconds` to 30 to wait up to 30 seconds for completion.
 
 ```sh
-curl 'http://127.0.0.1:8787/v1/runs?waitSeconds=30' \
-  -H "Authorization: Bearer $STEERWICK_TOKEN" \
+printf 'Authorization: Bearer %s\n' "$STEERWICK_TOKEN" |
+  curl --disable --noproxy '*' -H @- 'http://127.0.0.1:8787/v1/runs?waitSeconds=30' \
   -F 'prompt=Compare the two documents and summarize the changes.' \
   -F 'files=@before.pdf' -F 'files=@after.pdf' \
   -F 'options={"effort":"Medium","webSearch":"disabled"}'
@@ -492,17 +500,20 @@ Six runs can execute at once. Two additional CLI slots serve discovery and one s
 
 ```sh
 base=http://127.0.0.1:8787
-auth="Authorization: Bearer $STEERWICK_TOKEN"
-curl -sS -H "$auth" "$base/v1/models"
-curl -sS -H "$auth" -H 'Content-Type: application/json' \
+steerwick_curl() {
+  printf 'Authorization: Bearer %s\n' "$STEERWICK_TOKEN" |
+    curl --disable --noproxy '*' -H @- "$@"
+}
+steerwick_curl -sS "$base/v1/models"
+steerwick_curl -sS -H 'Content-Type: application/json' \
   -d '{"prompt":"Draft setup instructions for a simple notes app.","effort":"Light"}' "$base/v1/runs"
 
 # Set id to the returned run id while the turn is running.
 id=REPLACE_WITH_RUN_ID
-curl -sS -H "$auth" -H 'Content-Type: application/json' \
+steerwick_curl -sS -H 'Content-Type: application/json' \
   -d '{"message":"Prioritize the commands a new user will run."}' "$base/v1/runs/$id/steer"
-curl -N -H "$auth" "$base/v1/runs/$id/stream"
-curl -sS -H "$auth" "$base/v1/runs/$id"
+steerwick_curl -N "$base/v1/runs/$id/stream"
+steerwick_curl -sS "$base/v1/runs/$id"
 logs=$(npm run --silent steerwick -- paths | node -p "JSON.parse(require('fs').readFileSync(0)).logs")
 tail -f "$logs/$id.jsonl"
 ```
@@ -537,11 +548,14 @@ Use a token with `quota:read` for these examples. In [Swagger](http://127.0.0.1:
 
 ```sh
 base=http://127.0.0.1:8787
-auth="Authorization: Bearer $STEERWICK_TOKEN"
-curl -fsS -H "$auth" "$base/v1/quota"
-curl -fsS -H "$auth" "$base/v1/quota?refresh=true"
-curl -fsS -H "$auth" "$base/v1/quota/history?limit=10"
-curl -N -H "$auth" "$base/v1/quota/stream"
+steerwick_curl() {
+  printf 'Authorization: Bearer %s\n' "$STEERWICK_TOKEN" |
+    curl --disable --noproxy '*' -H @- "$@"
+}
+steerwick_curl -fsS "$base/v1/quota"
+steerwick_curl -fsS "$base/v1/quota?refresh=true"
+steerwick_curl -fsS "$base/v1/quota/history?limit=10"
+steerwick_curl -N "$base/v1/quota/stream"
 ```
 
 The stream stays open until you press Ctrl+C. Trigger a refresh in Swagger while curl is listening. Swagger buffers open streams, so use curl or [the SDK](sdk/README.md#live-codex-subscription-quota) to see events as they arrive. Keep the local token on a trusted backend. Send it in the Authorization header only.

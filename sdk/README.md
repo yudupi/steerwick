@@ -27,6 +27,8 @@ const result = await client.getRun(run.id)
 console.log(result.status, result.error ?? result.output)
 ```
 
+The return type of `startRun`, `startRunWithFiles`, `steerRun`, `cancelRun` and `respondToRequest` is `RunResponse` (`Run | RunReceipt`). The receipt contains only `id`, `provider`, `status`, `startedAt` and optional `finishedAt`. Use `'threadId' in response` to narrow to a full run. Waiting and retrying preserve these restrictions. Use `runs:create,runs:read` for `client.run()`. Without read access, starting work succeeds but polling or streaming it fails with HTTP 403. When using proxy-enabled Node.js, exclude both `127.0.0.1` and `localhost` from proxying.
+
 If your app has `runs:steer` or `runs:cancel`, while the turn is active call `client.steerRun(run.id, 'Focus on error handling')` or `client.cancelRun(run.id)`. Use `await client.wait(run.id, AbortSignal.timeout(120000))` to wait for a terminal state or a pending manual request. Terminal statuses are `completed`, `failed`, `cancelled`, `timed_out` and `interrupted`. Aborting observation leaves the run active.
 
 Use `listEvents(id, { after, limit })` for pages and `listRuns()` to find recent IDs. The raw OpenAPI client is available as `client.api`. Additional operations below require their own scopes. Keep one scoped credential per app and grant only the operations it needs.
@@ -109,7 +111,8 @@ const local = await client.startRun(
   { provider: 'ollama', prompt: 'What is 16 + 27?' },
   { waitSeconds: 90 },
 )
-console.log(local.provider, local.model, local.status, local.output)
+if ('threadId' in local) console.log(local.provider, local.model, local.status, local.output)
+else console.log(local.id, local.status)
 ```
 
 The SDK exports `Provider` and `ProviderId`. Pass `provider: 'openai'` or `provider: 'ollama'` in the same typed `Start` object for `startRun`, `run` and `startRunWithFiles`. Multipart settings are serialized automatically. Both discovery and new runs default to OpenAI. Continued runs inherit the original provider. To change providers start a new thread. The ChatGPT session check applies to OpenAI only. There is no cross-provider fallback.
@@ -162,7 +165,7 @@ const runWithWindow = await client.startRun({
   provider: 'ollama', model: 'gemma4:12b', contextWindow: 131072,
   prompt: 'Explain context compaction in two sentences.',
 })
-console.log(runWithWindow.contextWindow)
+if ('threadId' in runWithWindow) console.log(runWithWindow.contextWindow)
 ```
 
 Pass the same `contextWindow` property to `run` or `startRunWithFiles`. Use a positive whole number of tokens up to the selected model's `maxContextWindow` from `listModels({ provider: 'ollama' })`. Each omitted value uses the model's default `contextWindow` of at most 65,536 tokens, including on resumed threads. This configures Codex for one run. Your Ollama runner may impose a lower limit.
@@ -180,6 +183,7 @@ const started = await client.startRunWithFiles(
   ],
   { waitSeconds: 30 },
 )
+if (!('threadId' in started)) throw new Error('Reading the answer requires runs:read')
 const answer = started.finishedAt ? started : await client.wait(started.id)
 console.log(answer.status, answer.output)
 ```

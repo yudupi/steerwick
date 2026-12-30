@@ -202,11 +202,12 @@ class SteerwickClient:
         return self._call("deleteUpload", id=upload_id)
 
     def start_run(self, body: api.Start, *, wait_seconds: int = 0,
-                  idempotency_key: Optional[str] = None) -> api.Run:
+                  idempotency_key: Optional[str] = None) -> api.RunResponse:
+        """Return a run or, without runs:read, a status receipt even after waiting."""
         return self._call("startRun", body=body, query={"waitSeconds": wait_seconds}, key=idempotency_key)
 
     def start_run_with_files(self, body: api.Start, files: Sequence[File], *, wait_seconds: int = 0,
-                             idempotency_key: Optional[str] = None) -> api.Run:
+                             idempotency_key: Optional[str] = None) -> api.RunResponse:
         options = {k: v for k, v in body.items() if k != "prompt"}
         fields = {"prompt": body["prompt"], "options": _json(options).decode()}
         return self._call("startRun", multipart=_multipart(fields, "files", files),
@@ -221,17 +222,17 @@ class SteerwickClient:
     def delete_run(self, run_id: str, *, delete_log: bool = False) -> api.Deleted:
         return self._call("deleteRun", id=run_id, query={"deleteLog": delete_log})
 
-    def steer_run(self, run_id: str, message: Union[str, api.Steering]) -> api.Run:
+    def steer_run(self, run_id: str, message: Union[str, api.Steering]) -> api.RunResponse:
         body = {"message": message} if isinstance(message, str) else message
         return self._call("steerRun", id=run_id, body=body)
 
-    def cancel_run(self, run_id: str) -> api.Run:
+    def cancel_run(self, run_id: str) -> api.RunResponse:
         return self._call("cancelRun", id=run_id)
 
     def list_requests(self, run_id: str) -> list[api.PendingRequest]:
         return self._call("listRequests", id=run_id)["requests"]
 
-    def respond_to_request(self, run_id: str, request_id: str, decision: api.Decision) -> api.Run:
+    def respond_to_request(self, run_id: str, request_id: str, decision: api.Decision) -> api.RunResponse:
         return self._call("respondToRequest", id=run_id, request_id=request_id, body=decision)
 
     def list_events(self, run_id: str, *, after: int = 0, limit: int = 100) -> api.Events:

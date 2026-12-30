@@ -1,0 +1,14 @@
+title = "Steerwick credential checks"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "steerwick-app-token"
+description = "Steerwick or legacy application credential"
+regex = '''\b(?:sw|ch)_[a-f0-9-]{36}\.[a-f0-9]{64}\b'''
+
+[[rules]]
+id = "steerwick-owner-token"
+description = "Possible Steerwick owner credential"
+regex = '''\b[a-f0-9]{64}\b'''

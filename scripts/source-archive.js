@@ -7,6 +7,7 @@ import './notices.js'
 // A new file requires an explicit release decision. Never walk the checkout.
 const files = [
   '.gitignore',
+  '.gitleaks.toml',
   '.prettierrc',
   '.github/workflows/ci.yml',
   'package.json',

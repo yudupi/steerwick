@@ -110,6 +110,7 @@ export class SteerwickClient {
     async listRuns() {
         return unpack(await this.api.GET('/v1/runs')).runs;
     }
+    /** Without runs:read, mutations return a receipt even when the turn finishes. */
     async startRun(body, query = {}, options = {}) {
         return unpack(await this.api.POST('/v1/runs', {
             body,

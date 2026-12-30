@@ -87,6 +87,8 @@ The execution deadline bounds the agent turn. `waitSeconds` controls how long th
 
 ## Saved conversations and deletion
 
+[Build a multi-turn chat with OpenAI or Ollama](https://github.com/yudupi/steerwick/blob/main/docs/multi-turn.md#typescript-sdk). The example saves the latest run ID for each follow-up so Codex can resume the thread without your app resending the transcript.
+
 `usage` is the cumulative token count for a thread. Use `turnUsage` for a single turn when a reliable baseline is available. A missing delta means unknown. Neither number measures remaining plan allowance.
 
 When you set `persist: true`, the adapter saves minimal metadata for eligible continuations. Restored records have `restored: true` and may lack prior output or replay events. Continue only the latest saved run using the same client, workspace and provider. The CLI manages the underlying conversation separately.

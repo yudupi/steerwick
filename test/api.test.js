@@ -634,6 +634,42 @@ const localModels = () =>
     return { capabilities, model_info: { 'sample.context_length': 131072 } }
   })
 
+for (const [provider, first] of [
+  ['openai', 'chatOpenAI'],
+  ['ollama', 'chatOllama'],
+]) {
+  test(`Swagger chat examples resume one saved ${provider} thread across three runs`, async (t) => {
+    const { baseUrl, access, connections } = await fixture(t, { localModels, early: true })
+    const { token } = access.create('chat', ['runs:create', 'runs:read'])
+    const client = new SteerwickClient({ baseUrl, token })
+    const spec = JSON.parse(readFileSync('openapi.json', 'utf8'))
+    const examples = spec.paths['/v1/runs'].post.requestBody.content['application/json'].examples
+    const ids = new Set()
+    let latest
+    for (const name of [first, 'chatUpdate', 'chatRecall']) {
+      const body = { ...examples[name].value }
+      if (latest) body.previousRunId = latest.id
+      const run = await client.startRun(body, { waitSeconds: 2 })
+      assert.equal(run.status, 'completed')
+      assert.equal(run.provider, provider)
+      assert.equal(run.persist, true)
+      assert.equal(run.threadId, 'thread')
+      ids.add(run.id)
+      latest = run
+    }
+    assert.equal(ids.size, 3)
+    const threads = connections.flatMap((rpc) =>
+      rpc.calls.filter(({ method }) => method === 'thread/start' || method === 'thread/resume'),
+    )
+    assert.deepEqual(
+      threads.map(({ method }) => method),
+      ['thread/start', 'thread/resume', 'thread/resume'],
+    )
+    assert.equal(threads[0].params.ephemeral, false)
+    for (const { params } of threads.slice(1)) assert.equal(params.threadId, latest.threadId)
+  })
+}
+
 test('provider discovery, defaults, selectable local tags and strict selection', async (t) => {
   const { client, baseUrl } = await fixture(t, { localModels })
   assert.deepEqual(

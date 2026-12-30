@@ -358,6 +358,10 @@ export interface paths {
          *
          *     Set `contextWindow` in tokens for this request only. Omit for the usual 65,536 tokens or the smaller model limit. Values above `maxContextWindow` and OpenAI overrides return HTTP 400. For multipart, include it in `options`.
          *
+         *     **Multi-turn chat**
+         *
+         *     Choose one **Chat 1** JSON example (OpenAI or Ollama), then **Chat 2** and **Chat 3**. Set `waitSeconds` to 30. If still running, poll `GET /v1/runs/{id}`. After each completed turn, copy its new `id` into the next example’s `previousRunId`. Leave Idempotency-Key blank or use a different key per turn. Codex saves the thread, which can include messages and files.
+         *
          *     **Attach files in one request**
          *
          *     Choose `multipart/form-data` in the request body dropdown. Enter a prompt, select one or more files under **files**, and click **Execute**. No upload ID is needed. Set `waitSeconds` to 30 to wait up to 30 seconds for a response.
@@ -831,7 +835,7 @@ export interface components {
             persist?: boolean;
             /**
              * Format: uuid
-             * @description Continue the latest finished saved turn, including after restart, with the same client, workspace, provider and applicable login. Inherits the model by default.
+             * @description Use the id of the latest finished saved run (not threadId or turnId). Each follow-up returns a new id. OpenAI and Ollama both resume after restart with the same client, workspace, provider and applicable login while the saved thread and run record are available. The model is inherited by default.
              */
             previousRunId?: string;
             /**

@@ -316,7 +316,7 @@ const schemas = {
       previousRunId: {
         ...uuid,
         description:
-          'Continue the latest finished saved turn, including after restart, with the same client, workspace, provider and applicable login. Inherits the model by default.',
+          'Use the id of the latest finished saved run (not threadId or turnId). Each follow-up returns a new id. OpenAI and Ollama both resume after restart with the same client, workspace, provider and applicable login while the saved thread and run record are available. The model is inherited by default.',
       },
       mode: {
         ...one('default', 'plan'),
@@ -743,6 +743,9 @@ paths['/v1/uploads'].post.requestBody = {
   content: { 'multipart/form-data': { schema: object({ file: { type: 'string', format: 'binary' } }) } },
 }
 endpoint('delete', '/v1/uploads/{id}', 'deleteUpload', 'Remove a cached upload', 'Deleted')
+const chatPrompt =
+  'My book club is called Juniper. Six people are coming and our total snack budget is $48. Remember these details for this chat.'
+
 endpoint('post', '/v1/runs', 'startRun', 'Start a new Codex turn', 'RunResponse', {
   code: 202,
   query: ['waitSeconds'],
@@ -829,6 +832,30 @@ endpoint('post', '/v1/runs', 'startRun', 'Start a new Codex turn', 'RunResponse'
         prompt: 'Explain how a hash map handles collisions in two sentences.',
       },
     },
+    chatOpenAI: {
+      summary: 'Chat 1 · Start with OpenAI',
+      value: { provider: 'openai', persist: true, prompt: chatPrompt },
+    },
+    chatOllama: {
+      summary: 'Chat 1 · Start with Ollama',
+      value: { provider: 'ollama', persist: true, prompt: chatPrompt },
+    },
+    chatUpdate: {
+      summary: 'Chat 2 · Update the headcount',
+      description: 'Replace previousRunId with the id from the completed Chat 1 response.',
+      value: {
+        previousRunId: '11111111-1111-4111-8111-111111111111',
+        prompt: 'Two more people are coming. Keep the total budget unchanged.',
+      },
+    },
+    chatRecall: {
+      summary: 'Chat 3 · Check what the agent remembers',
+      description: 'Use the id from Chat 2. Look for Juniper, eight people and $6 per person.',
+      value: {
+        previousRunId: '22222222-2222-4222-8222-222222222222',
+        prompt: 'What is the club name, final headcount and snack budget per person?',
+      },
+    },
     plan: {
       summary: 'Plan a change and save the thread',
       value: {
@@ -869,6 +896,7 @@ endpoint('post', '/v1/runs', 'startRun', 'Start a new Codex turn', 'RunResponse'
     '**Workspace and sandbox**\n\nCheck `GET /v1/access` with the same token. Omit both fields for the app defaults. Set `workspace` to an existing child such as `drafts` and `sandbox` to `read-only` or `workspace-write`. For multipart put both inside `options`. Access outside the grant returns 403. A saved thread keeps its directory and can only reduce permissions. The response includes the effective settings.\n\n' +
     '**Choose a provider**\n\nNew runs default to `openai` (ChatGPT subscription). Choose `ollama` for local inference. Use `GET /v1/models?provider=ollama` for model IDs and efforts. Ollama runs disable connected app mentions and web search. Saved threads stay on their original provider.\n\n' +
     '**Ollama context window**\n\nSet `contextWindow` in tokens for this request only. Omit for the usual 65,536 tokens or the smaller model limit. Values above `maxContextWindow` and OpenAI overrides return HTTP 400. For multipart, include it in `options`.\n\n' +
+    '**Multi-turn chat**\n\nChoose one **Chat 1** JSON example (OpenAI or Ollama), then **Chat 2** and **Chat 3**. Set `waitSeconds` to 30. If still running, poll `GET /v1/runs/{id}`. After each completed turn, copy its new `id` into the next example’s `previousRunId`. Leave Idempotency-Key blank or use a different key per turn. Codex saves the thread, which can include messages and files.\n\n' +
     '**Attach files in one request**\n\n' +
     'Choose `multipart/form-data` in the request body dropdown. Enter a prompt, select one or more files under **files**, and click **Execute**. No upload ID is needed. Set `waitSeconds` to 30 to wait up to 30 seconds for a response.\n\n' +
     'Optional **options** accepts the JSON run settings except `prompt`, for example `{"provider":"ollama","model":"gemma4:12b","effort":"None","contextWindow":131072}`. Use the **application/json** examples below as templates.\n\n' +

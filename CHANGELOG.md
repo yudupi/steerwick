@@ -5,6 +5,7 @@
 - Configure additional allowed folders with `STEERWICK_WORKSPACE_ROOTS`. Use `--workspace` and `--sandbox` when issuing app tokens. App tokens without a write grant default to read-only even when the server permits edits.
 - Set `workspace` and `sandbox` for JSON or multipart runs. Discover effective grants with `GET /v1/access`. Saved threads keep their directory and cannot increase permissions.
 - Added `getAccess()` and `get_access()`, updated SDK types and Swagger examples, and added a [developer guide](docs/developer-guide.md).
+- Documented [native multi-turn chat](docs/multi-turn.md) for OpenAI and Ollama with matching Swagger, Python and TypeScript examples.
 - Restricted responses to run mutations to a status receipt unless the caller can read the run. This includes waiting requests and idempotent retries. Both SDKs expose `RunResponse` and `RunReceipt`.
 - Updated curl examples to keep authorization headers out of process arguments and bypass proxies. Added full-history secret scanning, dependency auditing and native macOS isolation checks in CI.
 

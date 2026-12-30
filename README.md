@@ -12,6 +12,8 @@ Connect your app through the **Python SDK**, **TypeScript SDK** or **REST API**.
 
 Choose **OpenAI** through the official Codex CLI and your eligible ChatGPT plan, or use **Ollama** for local model inference. One installation can serve several personal apps, each with its own token, workspace and permissions.
 
+**[Native multi-turn conversations](docs/multi-turn.md)** work with both **OpenAI** and **Ollama**. Build a personal chat app that remembers earlier requests and corrections. Start with `persist: true`, then send each new message with the latest run ID as `previousRunId`. Codex resumes the thread without your app resending the transcript.
+
 [Quickstart](#quickstart) · [Developer guide](docs/developer-guide.md) · [Architecture](docs/architecture.md) · [First app](docs/first-app.md) · [API reference](#api) · [Python](python/README.md) · [TypeScript](sdk/README.md) · [Dashboard](#local-monitoring-dashboard)
 
 ![Personal apps connect through the Steerwick API and SDKs to manage runs, approvals, permissions and monitoring. Codex connects to OpenAI or local Ollama models.](docs/steerwick-platform.svg)
@@ -38,6 +40,7 @@ Imagine a **Draft report** button in your desktop app. You select two documents,
 | --- | --- |
 | Install and test a model | [Quickstart](#quickstart) · [Provider choices](#choose-a-provider) · [Troubleshooting](#troubleshooting-on-macos) |
 | Build a personal application | [First app with curl](docs/first-app.md) · [Python](#python-sdk) · [Node.js](#typescript-and-javascript-sdk) · [Local web app](docs/developer-guide.md#local-web-app) |
+| Build a chat that remembers earlier turns | [Swagger and REST](docs/multi-turn.md#swagger-and-rest) · [Python](docs/multi-turn.md#python-sdk) · [TypeScript](docs/multi-turn.md#typescript-sdk) · [Resume after restart](docs/multi-turn.md#resume-after-restart) |
 | Set permissions | [Token grants](docs/developer-guide.md#choose-grants) · [Two-app setup](docs/developer-guide.md#configure-two-applications) · [Environment variables](docs/developer-guide.md#configure-the-server) |
 | Control a run | [Attachments, skills and settings](#files-skills-and-run-options) · [Approvals](#manual-review-and-questions) · [Timeouts](#reliable-starts-and-time-limits) |
 | Operate the service | [Architecture](docs/architecture.md) · [Privacy](SECURITY.md) · [Quota](#display-openai-subscription-quota) · [Retention](#data-and-retention) |
@@ -468,7 +471,7 @@ Six runs can execute at once. Two additional CLI slots serve discovery and one s
 
 ## API
 
-[OpenAPI 3.1 JSON](http://127.0.0.1:8787/openapi.json) is also in `openapi.json`. Send the local bearer token to all /v1 routes. Use JSON for request bodies or multipart for file uploads and direct file runs. A run corresponds to one turn. By default it creates an ephemeral thread. A steering message appends new input to that exact turn using [turn/steer](https://developers.openai.com/codex/app-server/). A completed turn cannot be steered. Use previousRunId to continue a saved conversation.
+[OpenAPI 3.1 JSON](http://127.0.0.1:8787/openapi.json) is also in `openapi.json`. Send the local bearer token to all /v1 routes. Use JSON for request bodies or multipart for file uploads and direct file runs. A run corresponds to one turn. By default it creates an ephemeral thread. A steering message appends new input to that exact turn using [turn/steer](https://developers.openai.com/codex/app-server/). A completed turn cannot be steered. Use `previousRunId` to [continue a saved conversation](docs/multi-turn.md) after the turn finishes.
 
 | Method | Path | Result |
 | --- | --- | --- |

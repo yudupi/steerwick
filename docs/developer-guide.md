@@ -10,6 +10,7 @@ This guide builds toward two apps on the same Mac. A **report writer** can creat
 
 | If you are building… | Start with… | Then add… |
 | --- | --- | --- |
+| A personal chat app | [Multi-turn examples for OpenAI and Ollama](multi-turn.md) | One saved thread and the latest run ID per conversation |
 | A desktop utility or automation | [Python SDK](#desktop-app-or-script) | A dedicated workspace and a progress view |
 | A local web app | [TypeScript SDK on the backend](#local-web-app) | Live steering, cancellation or a review screen |
 | An app in another language | [REST walkthrough](first-app.md) and [OpenAPI](../openapi.json) | A client for the event stream |
@@ -319,7 +320,7 @@ Generate one UUID per intentional button press and reuse it only for retries of 
 
 1. Use `GET /v1/models?provider=ollama` or `GET /v1/models?provider=openai`. Pick a selectable ID and one of its advertised effort labels. Omit `model` and `effort` to use provider defaults. Ollama accepts `contextWindow` in tokens within the model’s advertised maximum.
 2. Discover skills and integrations for the credential's default workspace using `GET /v1/skills` and `GET /v1/integrations`. A run resolves requested skills and mentions in its selected directory. Ollama disables connected app mentions and web search.
-3. For an active turn, use `POST /v1/runs/{id}/steer` with `{"message":"Focus on the next deadline."}`. For follow-ups after completion, start with `persist: true`. Use the latest finished ID in `{"previousRunId":"REPLACE_WITH_RUN_ID","prompt":"Summarize the changes."}`. A persisted conversation can retain sensitive content in Codex.
+3. For an active turn, use `POST /v1/runs/{id}/steer` with `{"message":"Focus on the next deadline."}`. For follow-ups after completion, start with `persist: true`. Use the latest finished ID in `{"previousRunId":"REPLACE_WITH_RUN_ID","prompt":"Summarize the changes."}`. A persisted conversation can retain sensitive content in Codex. [Try three turns with OpenAI or Ollama](multi-turn.md) and learn how to restore a chat after restarting the server.
 4. A failed network request can still have started work. Use [retry keys and deadlines](../README.md#reliable-starts-and-time-limits) and inspect recent runs after a restart.
 
 ## Test in Swagger

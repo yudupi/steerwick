@@ -79,6 +79,8 @@ Both JSON and multipart starts use `schema.Start`. Set `workspace` to a permitte
 
 ## Conversation and review
 
+[Build a multi-turn chat with OpenAI or Ollama](https://github.com/yudupi/steerwick/blob/main/docs/multi-turn.md#python-sdk). The example saves the latest run ID for each follow-up so Codex can resume the thread without your app resending the transcript.
+
 ```python
 saved = client.run({"provider": "ollama", "prompt": "Suggest a title for a garden journal.", "persist": True})
 if saved["status"] == "completed":

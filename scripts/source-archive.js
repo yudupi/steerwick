@@ -19,6 +19,7 @@ const files = [
   'CHANGELOG.md',
   'docs/developer-guide.md',
   'docs/first-app.md',
+  'docs/multi-turn.md',
   'docs/architecture.md',
   'docs/steerwick-platform.svg',
   'dashboard/index.html',

@@ -4,7 +4,7 @@ Keep the default installation useful for one person on one computer. Preserve CL
 
 ## Submit changes from a fork
 
-1. Fork [Steerwick](https://github.com/yudupi/steerwick) and create a working branch in your fork. The upstream repository blocks new branches. Only the repository admin can push directly to `main`. Admin pushes still run CI and CodeQL.
+1. Fork [Steerwick](https://github.com/yudupi/steerwick) and create a working branch in your fork. Only repository admins can create and update branches in the upstream repository. An admin can push directly to `main` or merge their own pull request without review. CI and CodeQL still run on `main`. Branch deletion and force pushes are blocked for everyone.
 2. Run the checks below. Open a pull request from your fork to `yudupi/steerwick:main`. Explain what changed, how you tested it and any effect on permissions, data retention or provider behavior.
 3. Wait for CI and approval from [@yudupi](https://github.com/yudupi), the [code owner](.github/CODEOWNERS) for every path. Keep your branch current with `main`. New reviewable commits require fresh approval.
 

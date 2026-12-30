@@ -27,8 +27,12 @@ function type(schema, name) {
     (Array.isArray(schema.type) ? schema.type.map((type) => ({ type })) : null)
   if (variants)
     return 'Union[' + variants.map((item, i) => type(item, name + 'Variant' + (i + 1))).join(', ') + ']'
-  if (schema.enum || schema.const !== undefined)
-    return 'Literal[' + (schema.enum ?? [schema.const]).map((v) => JSON.stringify(v)).join(', ') + ']'
+  if (schema.enum || schema.const !== undefined) {
+    const values = (schema.enum ?? [schema.const]).map((v) =>
+      v === true ? 'True' : v === false ? 'False' : v === null ? 'None' : JSON.stringify(v),
+    )
+    return 'Literal[' + values.join(', ') + ']'
+  }
   if (schema.type === 'array') return 'list[' + type(schema.items, name + 'Item') + ']'
   if (schema.type === 'object') {
     if (!schema.properties || schema.additionalProperties === true)
@@ -66,4 +70,7 @@ function define(name) {
   if (annotation !== name) lines.push('', '', name + ' = ' + annotation)
 }
 Object.keys(schemas).forEach(define)
+// The handle supplies the revision. Keep the other PATCH fields in sync with the contract.
+const { expectedRevision, ...changes } = schemas.UpdateConversation.properties
+type({ type: 'object', properties: changes }, 'ConversationChanges')
 writeFileSync('python/steerwick/schema.py', lines.join('\n') + '\n')

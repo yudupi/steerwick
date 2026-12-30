@@ -20,7 +20,7 @@ if (command === '--version' || command === '-v') {
   console.log(
     'Steerwick ' +
       pkg.version +
-      '\nUsage: steerwick up | down | doctor | paths | token [--help | create NAME [SCOPES] [--workspace PATH] [--sandbox MODE] | list | revoke ID] | --version',
+      '\nUsage: steerwick up | down | doctor | paths | token [--help | create NAME [SCOPES] [--workspace PATH] [--sandbox MODE] | list | revoke ID | purge-conversations REVOKED_ID] | --version',
   )
   if (command && !['-h', '--help'].includes(command)) process.exitCode = 1
 }

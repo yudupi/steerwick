@@ -6,17 +6,17 @@
 
 Steerwick is an open-source **Local AI Agent Platform** for building personal desktop apps, local web apps, assistants and automations on your own computer.
 
-[![CI](https://github.com/yudupi/steerwick/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yudupi/steerwick/actions/workflows/ci.yml) · **v1.9.0** · macOS preview · [MIT license](LICENSE) · [OpenAPI 3.1](openapi.json)
+[![CI](https://github.com/yudupi/steerwick/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yudupi/steerwick/actions/workflows/ci.yml) · **v1.10.0** · macOS preview · [MIT license](LICENSE) · [OpenAPI 3.1](openapi.json)
 
 Connect your app through the **Python SDK**, **TypeScript SDK** or **REST API**. Steerwick manages each agent run, from checking file permissions to streaming progress and handling approval requests. You decide what the app does, which files it can work with and when to involve a human.
 
 Choose **OpenAI** through the official Codex CLI and your eligible ChatGPT plan, or use **Ollama** for local model inference. One installation can serve several personal apps, each with its own token, workspace and permissions.
 
-**[Native multi-turn conversations](docs/multi-turn.md)** work with both **OpenAI** and **Ollama**. Build a personal chat app that remembers earlier requests and corrections. Start with `persist: true`, then send each new message with the latest run ID as `previousRunId`. Codex resumes the thread without your app resending the transcript.
+**[Build a chat with the Conversations API](docs/conversations.md)** on OpenAI or Ollama. Save one conversation ID, steer an answer as it streams and reopen the chat after a restart. Steerwick resumes the Codex thread for each follow-up. You can also opt in to saving the text your users see.
 
 [Quickstart](#quickstart) · [Developer guide](docs/developer-guide.md) · [Architecture](docs/architecture.md) · [First app](docs/first-app.md) · [API reference](#api) · [Python](python/README.md) · [TypeScript](sdk/README.md) · [Dashboard](#local-monitoring-dashboard)
 
-![Personal apps connect through the Steerwick API and SDKs to manage runs, approvals, permissions and monitoring. Codex connects to OpenAI or local Ollama models.](docs/steerwick-platform.svg)
+![Personal apps connect through the Steerwick API and SDKs to manage conversations, runs, approvals, permissions and monitoring. Codex connects to OpenAI or local Ollama models.](docs/steerwick-platform.svg)
 
 [View the full-size platform diagram](docs/steerwick-platform.svg) · [Follow a run from request to response](docs/architecture.md#a-run-from-request-to-response)
 
@@ -40,7 +40,8 @@ Imagine a **Draft report** button in your desktop app. You select two documents,
 | --- | --- |
 | Install and test a model | [Quickstart](#quickstart) · [Provider choices](#choose-a-provider) · [Troubleshooting](#troubleshooting-on-macos) |
 | Build a personal application | [First app with curl](docs/first-app.md) · [Python](#python-sdk) · [Node.js](#typescript-and-javascript-sdk) · [Local web app](docs/developer-guide.md#local-web-app) |
-| Build a chat that remembers earlier turns | [Swagger and REST](docs/multi-turn.md#swagger-and-rest) · [Python](docs/multi-turn.md#python-sdk) · [TypeScript](docs/multi-turn.md#typescript-sdk) · [Resume after restart](docs/multi-turn.md#resume-after-restart) |
+| Build a chat that remembers earlier turns | [Swagger and REST](docs/conversations.md#swagger-and-rest) · [Python](docs/conversations.md#python) · [TypeScript](docs/conversations.md#typescript) · [Reopen a chat](docs/conversations.md#reopen-a-chat) |
+| Manage saved runs yourself | [Multi-turn Runs API](docs/multi-turn.md) · [How conversations, runs and threads fit together](docs/architecture.md#conversations-runs-and-threads) |
 | Set permissions | [Token grants](docs/developer-guide.md#choose-grants) · [Two-app setup](docs/developer-guide.md#configure-two-applications) · [Environment variables](docs/developer-guide.md#configure-the-server) |
 | Control a run | [Attachments, skills and settings](#files-skills-and-run-options) · [Approvals](#manual-review-and-questions) · [Timeouts](#reliable-starts-and-time-limits) |
 | Operate the service | [Architecture](docs/architecture.md) · [Privacy](SECURITY.md) · [Quota](#display-openai-subscription-quota) · [Retention](#data-and-retention) |
@@ -49,6 +50,7 @@ Imagine a **Draft report** button in your desktop app. You select two documents,
 
 | Personal application | What Steerwick handles |
 | --- | --- |
+| [Personal chat app](#build-a-conversational-app) | Manage several chats with independent settings, context and optional transcripts. |
 | [Notes assistant](examples/notes/README.md) | Attach multiple documents in a single request, summarize them and stream progress. |
 | [Coding companion](#manual-review-and-questions) | Select a model and reasoning level, steer an active turn and review file changes. |
 | [Menu bar monitor](#local-monitoring-dashboard) | Show current runs and subscription usage with a read-only app token. |
@@ -64,9 +66,12 @@ flowchart TB
   subgraph Platform["Steerwick · Local AI Agent Platform"]
     API["REST API · Python SDK · TypeScript SDK"]
     Policy["App tokens · Workspace · Sandbox"]
+    Chats["Conversations · Preferences · Optional transcripts"]
     Runs["Run management · Steering · Human review"]
     Observe["Live events · Dashboard · Usage history"]
-    API --> Policy --> Runs
+    API --> Policy
+    Policy -->|Managed chats| Chats --> Runs
+    Policy -->|Standalone runs| Runs
     Runs --> Observe
   end
   Apps -->|Loopback| API
@@ -81,7 +86,7 @@ The CLI manages your ChatGPT login. Your application only receives a Steerwick t
 
 ## Quickstart
 
-Use macOS with **Node.js 22.19+**, npm and the global Codex CLI. CI covers Node 22, 24 and 26. The preview was tested with CLI 0.180.0. Python is optional for running the server.
+Use macOS with **Node.js 22.19+**, npm and the global Codex CLI. CI covers Node 22, 24 and 26. Python is optional for running the server. For an existing installation, [stop older instances and back up private state](docs/developer-guide.md#upgrade-an-existing-installation) before starting the new server.
 
 For a new installation, clone the repository. If you extracted the source archive instead, open its root directory and start at step 1.
 
@@ -173,20 +178,23 @@ For the curl examples, disable shell tracing and keep the token in a private she
 | Grant | What the app can do |
 | --- | --- |
 | `discovery:read` | Check its own access, provider readiness, session, models, skills and integrations |
-| `runs:create` | Start or continue a turn, including direct file attachments |
+| `conversations:read` | List and inspect chats. Add `runs:read` for messages and streaming, or `runs:steer` to steer through the conversation. |
+| `conversations:write` | Create and edit chats. Add `runs:create` to send a message. |
+| `conversations:delete` | Delete an idle chat and its linked runs together with `runs:delete` |
+| `runs:create` | Start a turn, including direct file attachments |
 | `runs:read` | List its runs, get results and follow events or streams |
 | `runs:steer` | Add instructions during an active turn |
 | `runs:cancel` | Interrupt its active turn |
-| `runs:delete` | Delete its finished records and optionally the corresponding logs |
+| `runs:delete` | Delete finished standalone records and optionally their logs. Managed runs are deleted with their chat. |
 | `uploads:write` | Create and delete reusable uploads |
 | `requests:read` | Inspect pending questions and proposed actions |
 | `requests:respond` | Answer questions or approve or decline an action. Reserve for trusted human review. |
 | `quota:read` | Read OpenAI subscription quota, stream updates and query history |
 | `monitor:read` | See aggregate activity across local clients |
 
-**Reading results requires `runs:read`.** With `runs:create` alone, a POST returns a `RunReceipt` containing `id`, `provider`, `status`, `startedAt` and, once finished, `finishedAt`. This also applies to waiting requests and retries. Steering, cancelling or responding to a request without read access returns the same limited fields. Give a trusted app both `runs:create` and `runs:read` if it needs answers. [See the complete response rules](docs/developer-guide.md#run-receipts).
+**Reading results requires `runs:read`.** With `runs:create` alone, a run submission returns a `RunReceipt` containing `id`, `provider`, `status`, `startedAt` and, once finished, `finishedAt`. The same restriction applies to a chat message's nested `run` field, waiting requests, retries and run controls. [See the complete response rules](docs/developer-guide.md#run-receipts).
 
-Omitting the scope list grants only `quota:read`. An explicit list replaces the default. Each operation in Swagger lists its required scope. Runs, approvals and uploaded files belong to the credential that created them. Owner access is reserved for administration, including clearing quota history.
+Omitting the scope list grants only `quota:read`. An explicit list replaces the default. Each operation in Swagger lists the scopes it requires. Conversations, runs, approvals and uploaded files belong to the credential that created them. Owner access is reserved for administration, including clearing quota history.
 
 Use `npm run --silent token -- revoke CLIENT_ID` to block future access and end streams. Revocation does not cancel work already started. See [token examples and combinations](docs/developer-guide.md#choose-grants).
 
@@ -243,6 +251,42 @@ Authorize [Swagger](http://127.0.0.1:8787/docs) with the reporter token. Check `
 The response includes the effective `workspace` and `sandbox`. Verify the file under `Reports/drafts`. For an inspection pass, send `"sandbox": "read-only"`. With multipart, place both settings in `options`. Omit them to inherit the app defaults on a new run.
 
 Use an existing relative subdirectory or an allowed absolute path. Parent traversal, symlink escapes and excess permissions are rejected. A saved thread keeps its physical folder and may only reduce its sandbox permissions. [See the two-app walkthrough and error codes](docs/developer-guide.md#configure-two-applications).
+
+## Build a conversational app
+
+| Your app needs | Where to start | What to keep |
+| --- | --- | --- |
+| A one-off task | `POST /v1/runs` | Run ID while work is in progress. The thread is ephemeral by default. |
+| Its own continuation logic | [Standalone saved runs](docs/multi-turn.md) with `persist: true` | Latest run ID for `previousRunId` on each follow-up |
+| A named chat, saved preferences or optional scrollback | [Conversations API](docs/conversations.md) with `persist: true` | Conversation ID across sessions and the run ID for live controls |
+
+For a basic chat, issue a separate app token. The quickstart token above has no conversation grants.
+
+```sh
+npm run --silent token -- create chat conversations:read,conversations:write,runs:create,runs:read
+```
+
+With the [Python SDK](#python-sdk) and this token in `STEERWICK_TOKEN`, try two turns on Ollama. Change the provider to `openai` at creation to use your eligible ChatGPT plan. This example saves a native Codex thread. Steerwick stores only chat metadata by default.
+
+```python
+import os
+from steerwick import SteerwickClient
+
+client = SteerwickClient(os.environ["STEERWICK_TOKEN"])
+chat = client.create_conversation({
+    "title": "Book club", "provider": "ollama", "persist": True
+})
+print("Save this conversation ID", chat.id)
+for prompt in ["Eight people will split a $48 snack budget.", "How much can each spend?"]:
+    run = chat.send(prompt)
+    if run["status"] != "completed":
+        raise RuntimeError((run["id"], run["status"]))
+    print(run.get("output"))
+```
+
+The expected answer is **$6 per person**. Each send starts a new run on the same thread. To redirect an active run, [steer it by run ID](docs/conversations.md#steer-an-active-run). Follow-ups for managed chats always go to `POST /v1/conversations/{id}/messages`. Existing apps using `previousRunId` can continue using standalone runs unchanged.
+
+[Try the full walkthrough](docs/conversations.md) for Swagger, multipart files, live updates, approvals, retry safety, optional transcripts and deletion. [See the data model](docs/architecture.md#conversations-runs-and-threads) for how Steerwick maps each action to Codex.
 
 ## Python SDK
 
@@ -326,7 +370,7 @@ For **POST /v1/runs**, pass an optional positive integer `contextWindow` in toke
 }
 ```
 
-Check **GET /v1/models?provider=ollama** for each model's `contextWindow` (default) and `maxContextWindow` (largest accepted override). The default is 65,536 or the smaller model limit. If Ollama reports no valid limit, both values are 65,536. Omission always uses the default, including when continuing a saved thread. Invalid, oversized or OpenAI overrides return HTTP 400 before inference.
+Check **GET /v1/models?provider=ollama** for each model's `contextWindow` (default) and `maxContextWindow` (largest accepted override). The default is 65,536 or the smaller model limit. If Ollama reports no valid limit, both values are 65,536. Standalone runs use the model default when omitted, including on continuation. Managed chats reapply the configured conversation window to each message unless overridden. Invalid, oversized or OpenAI overrides return HTTP 400 before inference.
 
 The run response and `run.starting` event report the context window configured for Codex. This setting does not change the Ollama daemon's memory allocation, active runner limits, attachment limits or other applications' requests.
 
@@ -463,6 +507,8 @@ Use the [local Swagger UI](http://127.0.0.1:8787/docs). After authorizing with t
 
 ## Reliable starts and time limits
 
+For **conversation creation and new messages**, send an `Idempotency-Key` per intent. These keys survive a server restart for the remainder of their 24-hour window. Retry with the original key, request and revision. See [how to recover a lost response](docs/conversations.md#recover-a-lost-response).
+
 For **POST /v1/runs**, generate an optional `Idempotency-Key` header once per logical start. Use 1–128 letters, digits, dots, underscores, colons or hyphens. Reuse the key, credential and identical request if a response is lost. JSON property order can vary. File names, contents, order and upload IDs matter. Concurrent duplicates return one run ID. Changing the input gives 409. A missing original run gives 410. An ambiguous provider failure can return `START_UNCERTAIN` on retry. Inspect recent runs before trying again. The server retains up to 4,096 keys for 24 hours in memory. Keys expire on restart. Unkeyed starts are independent.
 
 `waitSeconds` controls the HTTP wait. `requestTimeoutSeconds` controls each manual request. `executionTimeoutSeconds` counts from the successful turn start, including approval waits. On expiry, the service closes pending requests, interrupts the turn and allows three seconds for completion before closing the worker. The final status is `timed_out`. Cancellation cannot roll back tool actions.
@@ -473,7 +519,7 @@ Six runs can execute at once. Two additional CLI slots serve discovery and one s
 
 ## API
 
-[OpenAPI 3.1 JSON](http://127.0.0.1:8787/openapi.json) is also in `openapi.json`. Send the local bearer token to all /v1 routes. Use JSON for request bodies or multipart for file uploads and direct file runs. A run corresponds to one turn. By default it creates an ephemeral thread. A steering message appends new input to that exact turn using [turn/steer](https://developers.openai.com/codex/app-server/). A completed turn cannot be steered. Use `previousRunId` to [continue a saved conversation](docs/multi-turn.md) after the turn finishes.
+[OpenAPI 3.1 JSON](http://127.0.0.1:8787/openapi.json) is also in `openapi.json`. Send the local bearer token to all /v1 routes. Use JSON for request bodies or multipart for file uploads, runs and new chat messages. Each successfully started run corresponds to one Codex turn. Both steering routes use [turn/steer](https://developers.openai.com/codex/app-server/) on that exact turn. A completed turn cannot be steered.
 
 | Method | Path | Result |
 | --- | --- | --- |
@@ -492,10 +538,19 @@ Six runs can execute at once. Two additional CLI slots serve discovery and one s
 | GET | /v1/integrations | Enabled plugins and callable apps |
 | POST | /v1/uploads | Cache one file in memory and get an ID |
 | DELETE | /v1/uploads/{id} | Evict an upload |
+| POST | /v1/conversations | Create an empty saved chat without starting inference |
+| GET | /v1/conversations | Page through this app's chats, optionally by provider |
+| GET | /v1/conversations/{id} | Inspect settings, revision and run state |
+| PATCH | /v1/conversations/{id} | Rename or change preferences with `expectedRevision` |
+| DELETE | /v1/conversations/{id} | Remove the chat and linked runs with `expectedRevision`, optionally `deleteLogs=true` |
+| POST | /v1/conversations/{id}/messages | Start another turn on this chat |
+| GET | /v1/conversations/{id}/messages | Read message history with optional retained text |
+| POST | /v1/conversations/{id}/steer | Redirect the active turn by `expectedRunId` |
+| GET | /v1/conversations/{id}/stream | Follow events for one explicit `runId` |
 | POST | /v1/runs | Start a turn with optional waiting, attachments, skills and model settings |
 | GET | /v1/runs | Recent runs, newest first |
 | GET | /v1/runs/{id} | Status, model, effort, IDs and eventual output or error |
-| DELETE | /v1/runs/{id} | Remove a finished record, optionally with `deleteLog=true` |
+| DELETE | /v1/runs/{id} | Remove a finished standalone record, optionally with `deleteLog=true` |
 | POST | /v1/runs/{id}/steer | Send a message during the active turn |
 | GET | /v1/runs/{id}/requests | Inspect pending manual requests |
 | POST | /v1/runs/{id}/requests/{requestId}/respond | Submit a decision or answer |
@@ -585,7 +640,9 @@ The database stores normalized quota readings under a hashed account key. It exc
 
 ## Data and retention
 
-Up to 100 recent runs and 4,000 events per run are held in memory. Restarting clears these results. With `persist: true`, the adapter saves minimal metadata in `<state>/runs.sqlite`. Restored records have `restored: true` and lack previous text and event replay. Unfinished saved work becomes `interrupted` after shutdown or detection of an exited worker service. The adapter never replays a command or restores approval grants. Only the latest saved turn can be continued. Deleting it does not reopen an older turn.
+Up to 100 recent runs and 4,000 events per run are held in memory. Restarting clears these results. With `persist: true`, Steerwick saves run metadata in `<state>/runs.sqlite`. Restored run records have `restored: true` and lack previous text and event replay. Unfinished saved work can become `interrupted` after shutdown or detection of an exited worker service. Steerwick never replays a command or restores approval grants. Only the latest saved turn can be continued. Deleting it does not reopen an older turn.
+
+**Managed conversations** also store titles, preferences and message metadata. Choose `historyMode: "transcript"` to retain display text in Steerwick. This adds a private copy of prompts, accepted steering input and final replies. Codex can retain its own thread with messages, attachments and tool activity in either history mode. [Review retention, purge and deletion](docs/conversations.md#retention-and-deletion) before saving sensitive content.
 
 Saved records include the physical workspace and sandbox mode. The [configuration reference](docs/developer-guide.md#configure-the-server) covers startup commands, custom ports and client settings.
 
@@ -597,7 +654,8 @@ Saved records include the physical workspace and sandbox mode. The [configuratio
 | `STEERWICK_MANUAL_REQUESTS` | Off | Set to `1` to permit opt-in review |
 | `STEERWICK_STATE_DIR` | `~/.steerwick/state` | Private credentials, databases and logs |
 | `STEERWICK_WORKSPACE` | `~/.steerwick/workspace` | Existing directory for custom workspaces, separate from private state |
-| `STEERWICK_HISTORY_DAYS` | 30 | Saved run metadata retention, 1–3,650 days |
+| `STEERWICK_HISTORY_DAYS` | 30 | Run and message retention and idle chat lifetime, 1–3,650 days |
+| `STEERWICK_TRANSCRIPTS` | Enabled | Set to `0` to disable new transcript storage. Each chat defaults to metadata only. |
 | `STEERWICK_LOG_DAYS` | 0 | No automatic run log deletion. Set 1–3,650 days to prune |
 | `STEERWICK_UPLOAD_SECONDS` | 900 | In-memory upload lifetime, 1–86,400 seconds |
 | `STEERWICK_MAX_RUN_SECONDS` | 3,600 | Default and maximum execution time, 1–86,400 seconds |

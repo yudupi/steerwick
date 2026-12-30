@@ -47,6 +47,14 @@ try {
     `
     import { SteerwickClient, type Run, type RunReceipt, type RunResponse, type Start } from 'steerwick-client'
     const client = new SteerwickClient({token: 'fixture'})
+    export async function chatExample(): Promise<RunResponse> {
+      const chat = await client.createConversation({persist: true, provider: 'ollama', historyMode: 'transcript'})
+      const result = await chat.send('Say hello.')
+      const reopened = await client.getConversation(chat.id)
+      const history = await reopened.messages()
+      for (const entry of history.messages) if (entry.contentAvailable) console.log(entry.text)
+      return result
+    }
     export async function example(input: Start): Promise<Run> {
       const caps = await client.getCapabilities()
       const {workspace, sandbox} = await client.getAccess()

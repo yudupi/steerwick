@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.10.0 · Managed conversations
+
+- Added [Conversations](docs/conversations.md) for OpenAI and Ollama. Create a named chat, send follow-ups by stable ID, steer the current turn, stream one linked run and reopen history. The [existing Runs API](docs/multi-turn.md) still supports ephemeral tasks and caller-managed continuation.
+- Added conversation handles to the Python and TypeScript SDKs, JSON and multipart submissions, OpenAPI schemas, Swagger walkthroughs and an [architecture guide](docs/architecture.md#conversations-runs-and-threads) explaining how each chat maps to Codex.
+- Added explicit conversation grants, revision checks, one active attempt per conversation and durable 24-hour retry records for conversation creation and message submission. Standalone run retry keys remain process-local.
+- Added metadata-only history by default with separately opted-in transcripts, text purge and retention controls. Codex stores native threads separately. Review [privacy](SECURITY.md#saved-conversations) and [upgrade instructions](docs/developer-guide.md#upgrade-an-existing-installation) before using saved chats.
+
 ## 1.9.0 · Per-app workspaces and sandbox permissions
 
 - Rate-limit protected requests before authentication and validate saved log filenames before deletion.

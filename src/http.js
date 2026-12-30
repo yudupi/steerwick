@@ -171,6 +171,7 @@ export function build({ runs, token, instance, access }) {
     checkRate = app.rateLimit()
   })
   const starts = new Starts(runs)
+  const chats = runs.conversations
   const expected = Buffer.from('Bearer ' + token)
   app.addHook('onRequest', async (req, reply) => {
     reply
@@ -201,9 +202,8 @@ export function build({ runs, token, instance, access }) {
         reply.header('WWW-Authenticate', 'Bearer')
         throw new Problem(401, 'Supply a valid local bearer token.')
       }
-      if (scope === 'owner' || !client.scopes.includes(scope))
+      if (![scope].flat().every((s) => s !== 'owner' && client.scopes.includes(s)))
         throw new Problem(403, 'This credential lacks the required scope.', 'INSUFFICIENT_SCOPE')
-      req.principal = client
       req.clientActive = () => {
         try {
           return access.isActive(client.id)
@@ -211,6 +211,17 @@ export function build({ runs, token, instance, access }) {
           return false
         }
       }
+      req.principal = { ...client, active: req.clientActive }
+    }
+  })
+  // Run IDs are also valid handles for direct controls. Apply the same
+  // account check before replaying managed content via either API.
+  app.addHook('preHandler', async (req) => {
+    if (!req.routeOptions.config.readManaged) return
+    const { info } = runs.get(req.params.id, req.principal)
+    if (info.conversationId && info.provider === 'openai') {
+      await chats.verify(chats.load(info.conversationId, req.principal))
+      if (req.clientActive && !req.clientActive()) throw new Problem(401, 'Client token revoked.')
     }
   })
   app.setErrorHandler((err, req, reply) => {
@@ -312,6 +323,43 @@ export function build({ runs, token, instance, access }) {
     },
     deleteUpload: (req) =>
       runs.uploads.forClient(req.principal.id ?? req.principal).delete(req.params.id),
+    createConversation: (req) => chats.create(req.principal, req.body, req.headers['idempotency-key']),
+    listConversations: (req) => chats.list(req.principal, req.query),
+    getConversation: (req) => chats.get(req.principal, req.params.id),
+    updateConversation: (req) => chats.update(req.principal, req.params.id, req.body),
+    deleteConversation: (req) => chats.delete(req.principal, req.params.id, req.query),
+    listMessages: async (req) => {
+      const page = await chats.messages(req.principal, req.params.id, req.query)
+      if (req.clientActive && !req.clientActive()) throw new Problem(401, 'Client token revoked.')
+      return page
+    },
+    sendMessage: async (req, reply) => {
+      const { info, messageId } = await chats.send(
+        req.principal,
+        req.params.id,
+        req.body,
+        req.headers['idempotency-key'],
+      )
+      const seconds = req.query.waitSeconds
+      if (seconds) await runs.get(info.id, req.principal).wait(seconds)
+      if (req.clientActive && !req.clientActive()) throw new Problem(401, 'Client token revoked.')
+      reply.code(seconds && info.finishedAt ? 200 : 202)
+      return {
+        conversationId: req.params.id,
+        messageId,
+        runId: info.id,
+        status: info.status,
+        run: runResponse(req.principal, info),
+      }
+    },
+    steerConversation: (req) => chats.steer(req.principal, req.params.id, req.body),
+    streamConversation: async (req, res) => {
+      const chat = chats.load(req.params.id, req.principal)
+      await chats.verify(chat)
+      const run = runs.get(req.query.runId, req.principal)
+      if (run.info.conversationId !== chat.id) throw new Problem(404, 'Run not found.')
+      return stream(run, req, res)
+    },
     listRuns: (req) => runs.list(req.principal),
     startRun: async (req, reply) => {
       const info = await starts.create(req.body, req.principal, req.headers['idempotency-key'])
@@ -327,10 +375,20 @@ export function build({ runs, token, instance, access }) {
         await runs.get(req.params.id, req.principal).requests.respond(req.params.requestId, req.body),
       ),
     getRun: (req) => runs.get(req.params.id, req.principal).info,
-    steerRun: async (req) =>
-      runResponse(req.principal, await runs.get(req.params.id, req.principal).steer(req.body)),
-    cancelRun: async (req) =>
-      runResponse(req.principal, await runs.get(req.params.id, req.principal).cancel()),
+    steerRun: async (req) => {
+      const info = await runs.get(req.params.id, req.principal).steer(req.body)
+      if (req.clientActive && !req.clientActive()) throw new Problem(401, 'Client token revoked.')
+      return runResponse(req.principal, info)
+    },
+    cancelRun: async (req) => {
+      const info = await runs.get(req.params.id, req.principal).cancel()
+      // Stopping work must still be possible without an available account.
+      if (info.conversationId && info.provider === 'openai') {
+        const { output, plan, result, error, ...summary } = info
+        return runResponse(req.principal, summary)
+      }
+      return runResponse(req.principal, info)
+    },
     listEvents: (req) => {
       const { after = 0, limit = 100 } = req.query
       const events = runs
@@ -368,12 +426,23 @@ export function build({ runs, token, instance, access }) {
         method: verb.toUpperCase(),
         url: path.replace('{id}', ':id').replace('{requestId}', ':requestId'),
         schema,
-        config: { protected: op.security?.length !== 0, scope: op['x-required-scope'] },
+        config: {
+          protected: op.security?.length !== 0,
+          scope: op['x-required-scope'],
+          readManaged: [
+            'getRun',
+            'listEvents',
+            'streamEvents',
+            'listRequests',
+            'respondToRequest',
+          ].includes(op.operationId),
+        },
         preValidation: async (req) => {
-          if (op.operationId === 'startRun' && req.isMultipart()) req.body = await multipartRun(req)
+          if (['startRun', 'sendMessage'].includes(op.operationId) && req.isMultipart())
+            req.body = await multipartRun(req)
           for (const key of Object.keys(req.query)) {
             if (
-              ['includeHidden', 'refresh', 'deleteLog'].includes(key) &&
+              ['includeHidden', 'refresh', 'deleteLog', 'deleteLogs'].includes(key) &&
               ['true', 'false'].includes(req.query[key])
             )
               req.query[key] = req.query[key] === 'true'

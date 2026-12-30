@@ -1,6 +1,6 @@
 # Build personal apps with Steerwick’s Local AI Agent Platform
 
-[Overview](../README.md) · [First app with curl](first-app.md) · [Python](../python/README.md) · [TypeScript](../sdk/README.md) · [OpenAPI](../openapi.json) · [Security](../SECURITY.md)
+[Overview](../README.md) · [First app with curl](first-app.md) · [Conversations](conversations.md) · [Python](../python/README.md) · [TypeScript](../sdk/README.md) · [OpenAPI](../openapi.json) · [Security](../SECURITY.md)
 
 Build your own AI experiences. Stay in control.
 
@@ -10,7 +10,8 @@ This guide builds toward two apps on the same Mac. A **report writer** can creat
 
 | If you are building… | Start with… | Then add… |
 | --- | --- | --- |
-| A personal chat app | [Multi-turn examples for OpenAI and Ollama](multi-turn.md) | One saved thread and the latest run ID per conversation |
+| A personal chat app | [Conversations for OpenAI and Ollama](conversations.md) | Stable chat IDs, saved preferences and optional transcripts |
+| An app with its own chat storage | [Multi-turn standalone runs](multi-turn.md) | Save the latest run ID yourself |
 | A desktop utility or automation | [Python SDK](#desktop-app-or-script) | A dedicated workspace and a progress view |
 | A local web app | [TypeScript SDK on the backend](#local-web-app) | Live steering, cancellation or a review screen |
 | An app in another language | [REST walkthrough](first-app.md) and [OpenAPI](../openapi.json) | A client for the event stream |
@@ -62,6 +63,15 @@ The default server permits read-only runs in `~/.steerwick/workspace`. Health re
 | `npm run check:models` | Compare OpenAI model discovery to the global CLI. |
 | `npm run smoke` or `npm run check:tools` | Optional live OpenAI checks. Each uses plan allowance. |
 
+### Upgrade an existing installation
+
+1. Finish or cancel active work. Stop every instance using the same state directory, including servers on other ports. Use `npm run down` with each instance's port and settings. Stop foreground servers in their own terminals.
+2. Locate the private state directory with `npm run --silent steerwick -- paths`. Back it up privately while stopped, preserving permissions. It contains credentials. Keep the backup outside app workspaces and source control. Codex manages its own saved threads separately.
+3. Install the updated server and SDKs. Keep the same state directory, primary workspace and existing app credentials. Start the server with your usual settings. Conversation tables are added to `runs.sqlite`. Existing saved standalone runs remain available through [their original continuation API](multi-turn.md). They are not imported as managed chats.
+4. Verify the running version and `features.conversations` in `GET /v1/capabilities`. Check `features.transcripts` before offering transcript storage. Discovery can contact both providers. Existing app tokens keep their scopes. Create a dedicated token for a new chat app.
+
+Avoid mixing server versions against one state directory. Older servers cannot operate on the separate managed run records. To roll back, stop all instances first and use a compatible, private pre-upgrade snapshot. Restoring older state can reinstate revoked tokens, lose newer records and leave saved continuation pointers behind Codex's actual history. Review grants and reconcile any work done since the snapshot before submitting another turn.
+
 ## Configure the server
 
 These are environment variables. Set them in your shell or launcher. A one-command assignment applies to that invocation. Repeat it on the next start or keep your non-secret settings in a private startup script outside agent workspaces. Steerwick does not automatically read a `.env` file.
@@ -76,7 +86,8 @@ These are environment variables. Set them in your shell or launcher. A one-comma
 | `STEERWICK_MANUAL_REQUESTS` | Off | `1` enables review for runs that request `interaction: "manual"`. Other runs stay non-interactive. |
 | `STEERWICK_MAX_RUN_SECONDS` | `3600` | Execution limit and default in seconds, 1–86400. Each run may request a shorter deadline. |
 | `STEERWICK_UPLOAD_SECONDS` | `900` | In-memory reusable upload lifetime, 1–86400 seconds. |
-| `STEERWICK_HISTORY_DAYS` | `30` | Saved run metadata retention, 1–3650 days. |
+| `STEERWICK_HISTORY_DAYS` | `30` | Retention of saved runs, chat messages and idle conversations, 1–3650 days. [Retention details](conversations.md#retention-and-deletion). |
+| `STEERWICK_TRANSCRIPTS` | Enabled | Set to `0` to prevent new transcript storage. Metadata mode is the default for each chat. This switch does not erase previously saved text or prevent native Codex persistence. |
 | `STEERWICK_LOG_DAYS` | `0` | Zero disables automatic run log deletion. Use 1–3650 days to prune. |
 | `STEERWICK_TOKEN` | App supplies it | Local bearer credential for client code and bundled scripts. Pass it to an SDK constructor. This variable does not configure server authentication. |
 | `CODEX_HOME` | CLI default, usually `~/.codex` | Optional CLI-managed configuration and credentials directory. Keep it outside all workspace roots. |
@@ -120,18 +131,21 @@ A scope allows an API operation. A workspace limits which files the worker can u
 | Grant | What it permits | When to add it |
 | --- | --- | --- |
 | `discovery:read` | Inspect own access, capabilities, session, providers, models, skills and integrations | App setup, provider picker, policy checks |
-| `runs:create` | POST a new turn or continue a saved one, including direct attachments and multipart files | Any app that asks an agent to work. Can invoke tools and consume plan usage. |
+| `conversations:read` | List and inspect owned chat metadata. Combine with `runs:read` for history and streams and `runs:steer` for the chat steering route. | Chat sidebar, reopen or live controls |
+| `conversations:write` | Create and edit chat settings. Combine with `runs:create` for new chat messages. | Chat creation, renaming, preferences and sending |
+| `conversations:delete` | Remove a chat and its managed runs in conjunction with `runs:delete` | Confirmed deletion of idle chats |
+| `runs:create` | Start a new turn, including direct attachments and multipart files | Any app that asks an agent to work. Can invoke tools and consume plan usage. |
 | `runs:read` | List own runs, fetch status and results, poll or stream events | Progress view, SDK wait helpers and result retrieval |
 | `runs:steer` | Send input to an active turn owned by this credential | A follow-up box while work is running |
 | `runs:cancel` | Interrupt an active turn owned by this credential | Stop button |
-| `runs:delete` | Remove a finished local record and optionally its activity log | History controls |
-| `uploads:write` | Create or clear reusable upload IDs | Reusing files across calls. Direct multipart submission needs only `runs:create`. |
+| `runs:delete` | Remove a finished standalone record and optionally its activity log. Managed runs are deleted with the whole chat. | History controls |
+| `uploads:write` | Create or clear reusable upload IDs | Reusing files across calls. Direct multipart submissions use the same grants as a JSON send. |
 | `requests:read` | Inspect pending questions, command details and proposed changes | Trusted review UI |
 | `requests:respond` | Answer, approve or decline a pending request | Trusted human review only. Approval can allow actions beyond the ordinary sandbox. |
 | `quota:read` | Read and refresh OpenAI quota, history and stream for the current account | Subscription gauge. This is the default when no list is supplied. |
 | `monitor:read` | See aggregate activity across clients in this server process | Local status bar or dashboard. Excludes prompts, answers and run IDs. |
 
-`GET /health` is public on loopback. `DELETE /v1/quota/history` requires the owner. There is no grant named `owner` for apps. Each protected operation in [OpenAPI](../openapi.json) records its required grant under `x-required-scope`. Scopes do not imply one another. For example, a client can start work without being able to retrieve its eventual answer.
+`GET /health` is public on loopback. `DELETE /v1/quota/history` requires the owner. There is no grant named `owner` for apps. Each protected operation in [OpenAPI](../openapi.json) records its requirements under `x-required-scope`. A string specifies one grant. An array requires **all** listed grants. Scopes do not imply one another. For example, a client can start work without being able to retrieve its eventual answer.
 
 ### Run receipts
 
@@ -155,6 +169,8 @@ Active receipts omit `finishedAt`. Only the owner for its own runs or the origin
 | --- | --- |
 | Local dashboard with both panels | `quota:read,monitor:read` |
 | Basic request and result | `runs:create,runs:read` |
+| Basic managed chat | `conversations:read,conversations:write,runs:create,runs:read` |
+| Chat with provider picker, live steering, stop and deletion | `discovery:read,conversations:read,conversations:write,conversations:delete,runs:create,runs:read,runs:steer,runs:cancel,runs:delete` |
 | Assistant with model selection, progress, steering and stop | `discovery:read,runs:create,runs:read,runs:steer,runs:cancel` |
 | Human review client | `discovery:read,runs:create,runs:read,runs:cancel,requests:read,requests:respond` |
 
@@ -225,7 +241,7 @@ There is no unrestricted mode. These settings govern Codex's local command sandb
 
 - Omitting `--workspace` gives an app the primary workspace tree. Extra roots require an explicit grant. A parent grant includes descendants. Avoid overlapping trees if you want separation.
 - For a new run, omit `workspace` or use `"."` to select the app root. Use `"drafts"` or an existing absolute path inside the grant for a narrower run. Directories must exist. Shell expansion, parent segments, unavailable folders and symlink escapes are rejected. Use the canonical path returned by `GET /v1/access`.
-- Omit `sandbox` to inherit the effective mode. Set `"read-only"` for a review pass even with a writer token. The response includes the actual `workspace` and `sandbox`.
+- A standalone run inherits the effective mode when `sandbox` is omitted. Set `"read-only"` for a review pass even with a writer token. A new **managed conversation** always defaults to read-only. To permit edits, explicitly select `"sandbox":"workspace-write"` at creation and ensure the token and server permit it. The response includes the selected `workspace` and `sandbox`.
 - A saved conversation stays with the same client, server primary workspace, physical run directory, provider and applicable login. Omit both fields on continuation. A saved turn may reduce access to read-only. A later continuation cannot raise it again. Start a new thread for a different directory or after reducing access if you need writes again.
 - Simultaneous runs can use different settings. Coordinate edits if you grant access to the same files. Steering changes instructions within a turn and cannot change its permissions.
 
@@ -320,10 +336,18 @@ Generate one UUID per intentional button press and reuse it only for retries of 
 
 1. Use `GET /v1/models?provider=ollama` or `GET /v1/models?provider=openai`. Pick a selectable ID and one of its advertised effort labels. Omit `model` and `effort` to use provider defaults. Ollama accepts `contextWindow` in tokens within the model’s advertised maximum.
 2. Discover skills and integrations for the credential's default workspace using `GET /v1/skills` and `GET /v1/integrations`. A run resolves requested skills and mentions in its selected directory. Ollama disables connected app mentions and web search.
-3. For an active turn, use `POST /v1/runs/{id}/steer` with `{"message":"Focus on the next deadline."}`. For follow-ups after completion, start with `persist: true`. Use the latest finished ID in `{"previousRunId":"REPLACE_WITH_RUN_ID","prompt":"Summarize the changes."}`. A persisted conversation can retain sensitive content in Codex. [Try three turns with OpenAI or Ollama](multi-turn.md) and learn how to restore a chat after restarting the server.
+3. For an active turn, use `POST /v1/runs/{id}/steer` with `{"message":"Focus on the next deadline."}`. For a follow-up, use the appropriate continuation route below.
 4. A failed network request can still have started work. Use [retry keys and deadlines](../README.md#reliable-starts-and-time-limits) and inspect recent runs after a restart.
 
+### Choose how to continue a chat
+
+For a **managed chat**, call `POST /v1/conversations` with `persist: true` and the provider. Save the chat ID and send prompts to `POST /v1/conversations/{id}/messages`. Keep the returned `runId` for live controls. Steerwick keeps the native thread binding. Use `historyMode: "transcript"` only if the user wants an additional local copy of visible messages. [Work through an example](conversations.md) and [explore the data model](architecture.md#conversations-runs-and-threads).
+
+For a **standalone run**, set `persist: true` on the initial `POST /v1/runs`. Use the latest finished ID in `{"previousRunId":"REPLACE_WITH_RUN_ID","prompt":"Summarize the changes."}`. [Try three turns with OpenAI or Ollama](multi-turn.md). Either approach can retain sensitive content in Codex.
+
 ## Test in Swagger
+
+For a conversation, use the [dedicated Swagger walkthrough](conversations.md#swagger-and-rest). The reporter and researcher tokens below authorize standalone runs only.
 
 1. Start the two-app configuration above. Open [Swagger UI](http://127.0.0.1:8787/docs), choose **Authorize** and paste only the reporter’s `token` value. Swagger adds the Bearer prefix.
 2. Execute [GET /v1/access](http://127.0.0.1:8787/docs#/Discovery/getAccess). Verify the folder and mode. This starts no worker.
@@ -347,6 +371,9 @@ An approval may authorize a command or tool beyond the normal sandbox. Never app
 | 403 `SANDBOX_DENIED` | Check the server maximum, app grant and saved thread mode. A read-only conversation cannot regain write access. |
 | 404 on a saved run | Check the original app credential, server primary workspace, persistence and retention. |
 | 409 `WORKSPACE_CONFLICT` | Omit `workspace` to resume in the original folder or start a new thread. |
+| 409 `CONVERSATION_MANAGED` | Send through the conversation's messages endpoint. For cleanup, delete the whole idle conversation. |
+| 409 `CONVERSATION_BUSY` or `STALE_RUN` | Keep the draft, refresh the chat and inspect the active run. [Steer only the intended run](conversations.md#steer-an-active-run). |
+| 409 `REVISION_CONFLICT` | Fetch the latest chat, review competing changes and submit the intended edit against the new revision. |
 | 429 | For `REQUEST_RATE_LIMITED`, wait for `Retry-After`. Protected routes share 60 requests per one-second window per server, including invalid credentials. Prefer event streams to frequent polling. Other 429 responses can indicate full run slots or exhausted plan usage. |
 | Private state permission error | Check ownership and permissions. State folders and sensitive files must be private to the current OS user. Inspect the affected path before making changes. |
 | CLI sandbox failure | Run `npm run check:isolation` from an ordinary macOS Terminal. Verify both modes before starting the service there. |

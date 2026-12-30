@@ -207,7 +207,7 @@ export class Codex {
       ...(experimental || this.profile
         ? { capabilities: { experimentalApi: true, requiredHumanApproval: manual } }
         : {}),
-      clientInfo: { name: 'steerwick', version: '1.9.0' },
+      clientInfo: { name: 'steerwick', version: '1.10.0' },
     })
     this.version = info.userAgent?.split(' ')[0]?.split('/')[1] ?? 'unknown'
     this.child.stdin.write('{"method":"initialized","params":{}}\n')

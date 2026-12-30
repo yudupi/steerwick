@@ -70,7 +70,7 @@ The stream replays available events and closes after completion. A successful ru
 
 ## 4. Guide a longer task
 
-While a turn is active, you can stop watching with Ctrl+C and send another instruction in the same shell. A completed turn can no longer be steered. For follow-ups after completion, include `"persist":true` in the multipart `options` object in step 3. Then use the completed run’s `id` as `previousRunId` in a new run. See [the three-message chat example for OpenAI and Ollama](multi-turn.md#swagger-and-rest).
+While a turn is active, you can stop watching with Ctrl+C and send another instruction in the same shell. A completed turn can no longer be steered. For follow-ups after completion, include `"persist":true` in the multipart `options` object in step 3. Then use the completed run’s `id` as `previousRunId` in a new run. See [the three-message example for standalone runs](multi-turn.md#swagger-and-rest). For a named chat, stored preferences or optional scrollback, start with the [Conversations API](conversations.md) and its additional app grants.
 
 ```sh
 steerwick_curl -fsS \

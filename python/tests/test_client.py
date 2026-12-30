@@ -16,7 +16,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        self.server.bodies.append(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
         self.server.requests.append((self.path, self.headers))
         status, body, headers = self.server.responses.pop(0)
         self.send_response(status)
@@ -27,6 +27,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     do_POST = do_GET
+    do_PATCH = do_GET
+    do_DELETE = do_GET
 
 
 sse = {"Content-Type": "text/event-stream"}
@@ -35,7 +37,7 @@ sse = {"Content-Type": "text/event-stream"}
 class ClientTest(unittest.TestCase):
     def setUp(self):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.server.requests, self.server.responses = [], []
+        self.server.requests, self.server.responses, self.server.bodies = [], [], []
         self.client = SteerwickClient("test-only", "http://localhost:%s" % self.server.server_port)
         thread = threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True)
         thread.start()
@@ -73,9 +75,9 @@ class ClientTest(unittest.TestCase):
 
     def test_cursor_resume_and_partial_frame(self):
         self.server.responses.extend([
-            (200, b': keepalive\r\n\r\ndata: {"seq":1,"type":"run.started"}\r\n\r\ndata: {"seq":2', sse),
+            (200, b': keepalive\r\n\r\ndata: {"seq":1,"runId":"id","type":"run.started"}\r\n\r\ndata: {"seq":2', sse),
             (200, b'{"status":"running"}', {}),
-            (200, b'data: {"seq":2,\ndata: "type":"run.timed_out"}\n\n', sse),
+            (200, b'data: {"seq":2,\ndata: "runId":"id","type":"run.timed_out"}\n\n', sse),
         ])
         self.assertEqual([e["seq"] for e in self.client.stream_events("id")], [1, 2])
         self.assertEqual(self.server.requests[-1][0], "/v1/runs/id/stream?after=1")
@@ -93,6 +95,44 @@ class ClientTest(unittest.TestCase):
             self.client.start_run({"prompt": "hi"})
         self.assertEqual(ctx.exception.retry_after_seconds, 3)
         self.assertEqual(len(self.server.requests), 1)
+
+    def test_sequential_chat_uses_last_revision_and_unique_retry_keys(self):
+        self.server.responses.extend([
+            (201, b'{"id":"C1","revision":1}', {}),
+            (200, b'{"runId":"R1","run":{"id":"R1","threadId":"T1","finishedAt":"now"}}', {}),
+            (200, b'{"id":"C1","latestRunId":"R1","revision":4}', {}),
+            (202, b'{"runId":"R2","run":{"id":"R2","threadId":"T1","pendingRequests":1}}', {}),
+        ])
+        chat = self.client.create_conversation({"persist": True})
+        self.assertEqual(chat.send("first")["id"], "R1")
+        self.assertEqual(chat.send("second")["pendingRequests"], 1)
+        bodies = self.server.bodies
+        self.assertEqual(json.loads(bodies[1]), {"prompt": "first", "expectedRevision": 1})
+        self.assertEqual(json.loads(bodies[3]), {"prompt": "second", "expectedRevision": 4})
+        keys = {self.server.requests[i][1]["Idempotency-Key"] for i in (0, 1, 3)}
+        self.assertEqual(len(keys), 3)
+        self.assertNotIn(None, keys)
+
+    def test_receipt_and_explicit_key_without_an_unauthorized_read(self):
+        self.server.responses.extend([
+            (201, b'{"id":"C1","revision":2}', {}),
+            (202, b'{"runId":"R1","run":{"id":"R1","status":"running"}}', {}),
+        ])
+        chat = self.client.create_conversation({"persist": True}, idempotency_key="new")
+        result = chat.send("work", idempotency_key="start")
+        self.assertEqual(result, {"id": "R1", "status": "running"})
+        self.assertEqual([h["Idempotency-Key"] for _, h in self.server.requests], ["new", "start"])
+        with self.assertRaises(ValueError):
+            chat.send("no starts", timeout=0)
+        with self.assertRaises(ValueError):
+            chat.send("no starts", idempotency_key="")
+
+    def test_chat_stream_is_pinned_to_requested_run(self):
+        self.server.responses.append((200, b'data: {"seq":1,"runId":"other","type":"run.completed"}\n\n', sse))
+        with self.assertRaises(SteerwickError) as ctx:
+            next(self.client.stream_conversation("C1", "R1"))
+        self.assertEqual(ctx.exception.code, "EVENT_RUN_MISMATCH")
+        self.assertEqual(self.server.requests[0][0], "/v1/conversations/C1/stream?after=0&runId=R1")
 
 class SteerwickCompatibility(unittest.TestCase):
     def test_previous_class_names(self):

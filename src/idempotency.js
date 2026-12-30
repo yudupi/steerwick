@@ -3,7 +3,7 @@ import { Problem } from './problem.js'
 
 // Keep the normalized request out of memory once the turn has been accepted.
 // Array order (including file order) matters, JSON object key order does not.
-function fingerprint(value) {
+export function fingerprint(value) {
   function ordered(v, depth) {
     if (depth > 64) throw new Problem(400, 'Request nesting exceeds 64 levels.')
     if (v === null || typeof v !== 'object') return v

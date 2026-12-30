@@ -25,6 +25,9 @@ export const scopes = Object.freeze([
   'uploads:write',
   'requests:read',
   'requests:respond',
+  'conversations:read',
+  'conversations:write',
+  'conversations:delete',
 ])
 const clientId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 const digest = (token) => createHash('sha256').update(token).digest()

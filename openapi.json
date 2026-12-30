@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Steerwick",
-    "version": "1.9.0",
-    "description": "Start, monitor and steer agents from your own applications. Steerwick runs on your computer and connects to the Codex CLI with your ChatGPT plan or a local Ollama model. Run `npm run --silent token -- create demo discovery:read,runs:create,runs:read` in a private terminal and paste the token value into **Authorize**. Use `GET /v1/access` to inspect your grants. Protected endpoints share 60 requests per one-second window per server, including failed authentication. On `REQUEST_RATE_LIMITED` (HTTP 429), wait for `Retry-After` before retrying. A token defaults to read-only. For edits, set STEERWICK_SANDBOX=workspace-write at startup and issue the token with `--workspace /absolute/path --sandbox workspace-write` under an allowed server root. For a quota display use `npm run --silent token create dashboard` and copy only the token field. Visit [the local dashboard](/dashboard) for monitoring. Check GET /v1/capabilities for readiness. Never paste an OpenAI key or a ChatGPT credential. Use GET /v1/providers and GET /v1/models to choose a provider and model. GET /v1/session requires an OpenAI login."
+    "version": "1.10.0",
+    "description": "Start, monitor and steer agents from your own applications. Steerwick runs on your computer and connects to the Codex CLI with your ChatGPT plan or a local Ollama model. Run `npm run --silent token -- create demo discovery:read,runs:create,runs:read` in a private terminal and paste the token value into **Authorize**. Use `GET /v1/access` to inspect your grants.\n\n**Try a saved chat**\n\nRun `npm run --silent token -- create chat discovery:read,conversations:read,conversations:write,runs:create,runs:read,runs:steer`. Authorize with that app token. Open **Conversations**, create a chat, then send the two expense tracker prompts using the same conversation ID. Sending starts real model work. The service manages continuation. Use **Runs** for individual actions, approvals and cancellation with the corresponding grants.\n\nProtected endpoints share 60 requests per one-second window per server, including failed authentication. On `REQUEST_RATE_LIMITED` (HTTP 429), wait for `Retry-After` before retrying. A token defaults to read-only. For edits, set STEERWICK_SANDBOX=workspace-write at startup and issue the token with `--workspace /absolute/path --sandbox workspace-write` under an allowed server root. For a quota display use `npm run --silent token create dashboard` and copy only the token field. Visit [the local dashboard](/dashboard) for monitoring. Check GET /v1/capabilities for readiness. Never paste an OpenAI key or a ChatGPT credential. Use GET /v1/providers and GET /v1/models to choose a provider and model. GET /v1/session requires an OpenAI login."
   },
   "servers": [
     {
@@ -20,7 +20,7 @@
       "get": {
         "operationId": "getMonitor",
         "summary": "Read aggregate local run activity",
-        "description": "Read-only snapshot across clients in the current server process. Counts cover up to recentLimit retained in-memory runs, excluding deleted and restored records. Occupied slots include startup. Tokens sum only known turnUsage totals on finished turns. Use measuredTurns for coverage. No model or quota reads. Open [the dashboard](/dashboard) with a scoped app token.\n\nRequired local scope: monitor:read.",
+        "description": "Read-only snapshot across clients in the current server process. Counts cover up to recentLimit retained in-memory runs, excluding deleted and restored records. Occupied slots include startup. Tokens sum only known turnUsage totals on finished turns. Use measuredTurns for coverage. No model or quota reads. Open [the dashboard](/dashboard) with a scoped app token.\n\nRequires `monitor:read`.",
         "tags": [
           "Discovery"
         ],
@@ -63,7 +63,7 @@
       "get": {
         "operationId": "getCapabilities",
         "summary": "Check provider readiness and supported features",
-        "description": "Check the CLI, local providers and the maximum execution time. Starts no model turns.\n\nRequired local scope: discovery:read.",
+        "description": "Check the CLI, local providers and the maximum execution time. Starts no model turns.\n\nRequires `discovery:read`.",
         "tags": [
           "Discovery"
         ],
@@ -147,7 +147,7 @@
       "get": {
         "operationId": "getQuotaHistory",
         "summary": "Page through recorded OpenAI quota readings",
-        "description": "SQLite readings partitioned by the CLI account. Successful quota refreshes only, including unchanged readings. Retains the latest 43,200 samples across restarts. May verify the CLI login and remote subscription identity before returning history. Start with limit=10 and omit before. Copy nextBefore into before to fetch older entries until nextBefore is null.\n\nRequired local scope: quota:read.",
+        "description": "SQLite readings partitioned by the CLI account. Successful quota refreshes only, including unchanged readings. Retains the latest 43,200 samples across restarts. May verify the CLI login and remote subscription identity before returning history. Start with limit=10 and omit before. Copy nextBefore into before to fetch older entries until nextBefore is null.\n\nRequires `quota:read`.",
         "tags": [
           "Discovery"
         ],
@@ -244,7 +244,7 @@
       "delete": {
         "operationId": "deleteRun",
         "summary": "Delete a finished run from adapter history",
-        "description": "Only a finished run belonging to this client can be deleted. CLI-managed threads are unaffected.\n\nRequired local scope: runs:delete. Runs and uploads belong to the calling client.",
+        "description": "Only a finished standalone run belonging to this client can be deleted. For a managed chat, use DELETE /v1/conversations/{id}. CLI-managed threads are unaffected.\n\nRequires `runs:delete`. Runs and uploads belong to the calling client.",
         "tags": [
           "Runs"
         ],
@@ -304,7 +304,7 @@
       "get": {
         "operationId": "getRun",
         "summary": "Check progress and read the final answer",
-        "description": "Required local scope: runs:read. Runs and uploads belong to the calling client.",
+        "description": "Requires `runs:read`. Runs and uploads belong to the calling client.",
         "tags": [
           "Runs"
         ],
@@ -357,7 +357,7 @@
       "get": {
         "operationId": "getAccess",
         "summary": "Inspect your app token and effective workspace permissions",
-        "description": "Returns only this caller’s grants, allowed workspace roots, default workspace, effective sandbox, server limit and manual review setting. Works without a provider login and starts no worker. Use a scoped app token in Authorize.\n\nRequired local scope: discovery:read.",
+        "description": "Returns only this caller’s grants, allowed workspace roots, default workspace, effective sandbox, server limit and manual review setting. Works without a provider login and starts no worker. Use a scoped app token in Authorize.\n\nRequires `discovery:read`.",
         "tags": [
           "Discovery"
         ],
@@ -442,7 +442,7 @@
       "get": {
         "operationId": "getSession",
         "summary": "Check ChatGPT login, included usage and app defaults",
-        "description": "Required local scope: discovery:read.",
+        "description": "Requires `discovery:read`.",
         "tags": [
           "Discovery"
         ],
@@ -485,7 +485,7 @@
       "get": {
         "operationId": "getQuota",
         "summary": "Read OpenAI Codex subscription quota",
-        "description": "The signed-in global CLI reads account/rateLimits/read without starting a turn. Apps share a snapshot for up to 60 seconds. Set refresh=true to request a fresh reading. The server also refreshes after OpenAI runs. Display remainingPercent, fetchedAt and local reset times. A null window means unavailable. Only OpenAI is supported.\n\nRequired local scope: quota:read.",
+        "description": "The signed-in global CLI reads account/rateLimits/read without starting a turn. Apps share a snapshot for up to 60 seconds. Set refresh=true to request a fresh reading. The server also refreshes after OpenAI runs. Display remainingPercent, fetchedAt and local reset times. A null window means unavailable. Only OpenAI is supported.\n\nRequires `quota:read`.",
         "tags": [
           "Discovery"
         ],
@@ -566,7 +566,7 @@
       "get": {
         "operationId": "streamQuota",
         "summary": "Follow OpenAI quota with server-sent events",
-        "description": "Use the SDK or curl -N with the local bearer header. Swagger UI buffers this open-ended response. Each connection receives a quota.snapshot and subsequent refreshes. One 60-second timer runs while clients are connected. OpenAI run completions and limit changes also trigger reads. Initial failures use HTTP status codes. Temporary quota.error events leave the stream open for retries. Changes of account or loss of authorization can close it. Reconnecting sends the current snapshot. Use history for prior readings.\n\nRequired local scope: quota:read.",
+        "description": "Use the SDK or curl -N with the local bearer header. Swagger UI buffers this open-ended response. Each connection receives a quota.snapshot and subsequent refreshes. One 60-second timer runs while clients are connected. OpenAI run completions and limit changes also trigger reads. Initial failures use HTTP status codes. Temporary quota.error events leave the stream open for retries. Changes of account or loss of authorization can close it. Reconnecting sends the current snapshot. Use history for prior readings.\n\nRequires `quota:read`.",
         "tags": [
           "Discovery"
         ],
@@ -625,7 +625,7 @@
       "get": {
         "operationId": "listProviders",
         "summary": "List supported providers",
-        "description": "Provider IDs are stable even if a backend is offline. Check GET /v1/models with the desired provider for live availability.\n\nRequired local scope: discovery:read.",
+        "description": "Provider IDs are stable even if a backend is offline. Check GET /v1/models with the desired provider for live availability.\n\nRequires `discovery:read`.",
         "tags": [
           "Discovery"
         ],
@@ -668,7 +668,7 @@
       "get": {
         "operationId": "listModels",
         "summary": "List OpenAI or local Ollama models and reasoning levels",
-        "description": "Choose openai (default) for the ChatGPT CLI picker or ollama for installed local tags. Only models with selectable=true can run. includeHidden adds internal OpenAI entries for diagnostics. Ollama must be running on 127.0.0.1:11434. Cloud models are excluded.\n\nRequired local scope: discovery:read.",
+        "description": "Choose openai (default) for the ChatGPT CLI picker or ollama for installed local tags. Only models with selectable=true can run. includeHidden adds internal OpenAI entries for diagnostics. Ollama must be running on 127.0.0.1:11434. Cloud models are excluded.\n\nRequires `discovery:read`.",
         "tags": [
           "Discovery"
         ],
@@ -732,7 +732,7 @@
       "get": {
         "operationId": "listSkills",
         "summary": "Discover enabled skills for this workspace",
-        "description": "Required local scope: discovery:read.",
+        "description": "Requires `discovery:read`.",
         "tags": [
           "Discovery"
         ],
@@ -775,7 +775,7 @@
       "get": {
         "operationId": "listIntegrations",
         "summary": "Discover enabled plugins and callable apps",
-        "description": "Required local scope: discovery:read.",
+        "description": "Requires `discovery:read`.",
         "tags": [
           "Discovery"
         ],
@@ -818,7 +818,7 @@
       "post": {
         "operationId": "uploadFile",
         "summary": "Upload a file for a run or steering message",
-        "description": "One file up to 8 MiB. UTF-8, PDF, DOCX, XLSX, PPTX, PNG, JPEG, WebP, GIF, WAV or MP3. Use the returned id as attachments[0].uploadId before expiresAt (default 15 minutes). Office and PDF inputs supply text only.\n\nRequired local scope: uploads:write. Runs and uploads belong to the calling client.",
+        "description": "One file up to 8 MiB. UTF-8, PDF, DOCX, XLSX, PPTX, PNG, JPEG, WebP, GIF, WAV or MP3. Use the returned id as attachments[0].uploadId before expiresAt (default 15 minutes). Office and PDF inputs supply text only.\n\nRequires `uploads:write`. Runs and uploads belong to the calling client.",
         "tags": [
           "Discovery"
         ],
@@ -881,7 +881,7 @@
       "delete": {
         "operationId": "deleteUpload",
         "summary": "Remove a cached upload",
-        "description": "Required local scope: uploads:write. Runs and uploads belong to the calling client.",
+        "description": "Requires `uploads:write`. Runs and uploads belong to the calling client.",
         "tags": [
           "Discovery"
         ],
@@ -934,7 +934,7 @@
       "post": {
         "operationId": "startRun",
         "summary": "Start a new Codex turn",
-        "description": "**Workspace and sandbox**\n\nCheck `GET /v1/access` with the same token. Omit both fields for the app defaults. Set `workspace` to an existing child such as `drafts` and `sandbox` to `read-only` or `workspace-write`. For multipart put both inside `options`. Access outside the grant returns 403. A saved thread keeps its directory and can only reduce permissions. The response includes the effective settings.\n\n**Choose a provider**\n\nNew runs default to `openai` (ChatGPT subscription). Choose `ollama` for local inference. Use `GET /v1/models?provider=ollama` for model IDs and efforts. Ollama runs disable connected app mentions and web search. Saved threads stay on their original provider.\n\n**Ollama context window**\n\nSet `contextWindow` in tokens for this request only. Omit for the usual 65,536 tokens or the smaller model limit. Values above `maxContextWindow` and OpenAI overrides return HTTP 400. For multipart, include it in `options`.\n\n**Multi-turn chat**\n\nChoose one **Chat 1** JSON example (OpenAI or Ollama), then **Chat 2** and **Chat 3**. Set `waitSeconds` to 30. If still running, poll `GET /v1/runs/{id}`. After each completed turn, copy its new `id` into the next example’s `previousRunId`. Leave Idempotency-Key blank or use a different key per turn. Codex saves the thread, which can include messages and files.\n\n**Attach files in one request**\n\nChoose `multipart/form-data` in the request body dropdown. Enter a prompt, select one or more files under **files**, and click **Execute**. No upload ID is needed. Set `waitSeconds` to 30 to wait up to 30 seconds for a response.\n\nOptional **options** accepts the JSON run settings except `prompt`, for example `{\"provider\":\"ollama\",\"model\":\"gemma4:12b\",\"effort\":\"None\",\"contextWindow\":131072}`. Use the **application/json** examples below as templates.\n\n**Reuse an upload with application/json**\n\n1. Send one file to `POST /v1/uploads` and copy the response `id`.\n2. Choose **Use an uploaded file** in Examples. Replace the sample UUID in `attachments[0].uploadId` with that `id`. Add one object per file.\n3. Click **Execute** before `expiresAt` (default 15 minutes after upload).\n\nOnly previously uploaded files need `uploadId`. Inline text and base64 attachments omit it. For a prompt alone, omit `attachments`.\n\nRuns are non-interactive unless you choose manual. For a test, check that GET /v1/access shows manualRequests=true, choose Manual approval test, set waitSeconds to 30, then Execute. Copy the run id to GET /v1/runs/{id}/requests. Check the full command before responding. Choose Decline for the first test. This uses one real Codex turn. Set persist to save a thread for continuation.\n\nRequired local scope: runs:create. Runs and uploads belong to the calling client.\n\nWithout runs:read the response is a RunReceipt containing only id, provider, status, startedAt and optional finishedAt. Waiting or retrying a request does not grant access to results.",
+        "description": "**Workspace and sandbox**\n\nCheck `GET /v1/access` with the same token. Omit both fields for the app defaults. Set `workspace` to an existing child such as `drafts` and `sandbox` to `read-only` or `workspace-write`. For multipart put both inside `options`. Access outside the grant returns 403. A saved thread keeps its directory and can only reduce permissions. The response includes the effective settings.\n\n**Choose a provider**\n\nNew runs default to `openai` (ChatGPT subscription). Choose `ollama` for local inference. Use `GET /v1/models?provider=ollama` for model IDs and efforts. Ollama runs disable connected app mentions and web search. Saved threads stay on their original provider.\n\n**Ollama context window**\n\nSet `contextWindow` in tokens for this request only. Omit for the usual 65,536 tokens or the smaller model limit. Values above `maxContextWindow` and OpenAI overrides return HTTP 400. For multipart, include it in `options`.\n\n**Multi-turn chat**\n\nChoose one **Chat 1** JSON example (OpenAI or Ollama), then **Chat 2** and **Chat 3**. Set `waitSeconds` to 30. If still running, poll `GET /v1/runs/{id}`. After each completed turn, copy its new `id` into the next example’s `previousRunId`. Leave Idempotency-Key blank or use a different key per turn. Codex saves the thread, which can include messages and files.\n\n**Attach files in one request**\n\nChoose `multipart/form-data` in the request body dropdown. Enter a prompt, select one or more files under **files**, and click **Execute**. No upload ID is needed. Set `waitSeconds` to 30 to wait up to 30 seconds for a response.\n\nOptional **options** accepts the JSON run settings except `prompt`, for example `{\"provider\":\"ollama\",\"model\":\"gemma4:12b\",\"effort\":\"None\",\"contextWindow\":131072}`. Use the **application/json** examples below as templates.\n\n**Reuse an upload with application/json**\n\n1. Send one file to `POST /v1/uploads` and copy the response `id`.\n2. Choose **Use an uploaded file** in Examples. Replace the sample UUID in `attachments[0].uploadId` with that `id`. Add one object per file.\n3. Click **Execute** before `expiresAt` (default 15 minutes after upload).\n\nOnly previously uploaded files need `uploadId`. Inline text and base64 attachments omit it. For a prompt alone, omit `attachments`.\n\nRuns are non-interactive unless you choose manual. For a test, check that GET /v1/access shows manualRequests=true, choose Manual approval test, set waitSeconds to 30, then Execute. Copy the run id to GET /v1/runs/{id}/requests. Check the full command before responding. Choose Decline for the first test. This uses one real Codex turn. Set persist to save a thread for continuation.\n\nRequires `runs:create`. Runs and uploads belong to the calling client.\n\nWithout runs:read the response is a RunReceipt containing only id, provider, status, startedAt and optional finishedAt. Waiting or retrying a request does not grant access to results.",
         "tags": [
           "Runs"
         ],
@@ -995,7 +995,7 @@
             }
           },
           "409": {
-            "description": "The workspace differs from the saved thread (WORKSPACE_CONFLICT), the turn is no longer resumable or the idempotency key conflicts with an earlier start.",
+            "description": "The workspace differs from the saved thread (WORKSPACE_CONFLICT), the turn is no longer resumable or the idempotency key conflicts with an earlier start. For CONVERSATION_MANAGED, send a new prompt with POST /v1/conversations/{id}/messages.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1249,7 +1249,7 @@
       "get": {
         "operationId": "listRuns",
         "summary": "List recent runs, newest first",
-        "description": "Required local scope: runs:read. Runs and uploads belong to the calling client.",
+        "description": "Requires `runs:read`. Runs and uploads belong to the calling client.",
         "tags": [
           "Runs"
         ],
@@ -1292,7 +1292,7 @@
       "get": {
         "operationId": "listRequests",
         "summary": "Review pending approvals or questions",
-        "description": "Use the run id as the path parameter. For the approval test, check details.command for printf APPROVAL_TEST, then copy the request ID into the respond endpoint as requestId. If requests is empty, check the run status and poll again while running. Show details only to a trusted reviewer.\n\nRequired local scope: requests:read. Runs and uploads belong to the calling client.",
+        "description": "Use the run id as the path parameter. For the approval test, check details.command for printf APPROVAL_TEST, then copy the request ID into the respond endpoint as requestId. If requests is empty, check the run status and poll again while running. Show details only to a trusted reviewer.\n\nRequires `requests:read`. Runs and uploads belong to the calling client.",
         "tags": [
           "Runs"
         ],
@@ -1345,7 +1345,7 @@
       "post": {
         "operationId": "respondToRequest",
         "summary": "Approve once, decline or answer a pending request",
-        "description": "Use the run ID for id and the pending request ID for requestId. In the test choose Decline, then check GET /v1/runs/{id}/events for request.declined. To answer a question use the actual question IDs. Approvals can allow commands beyond the sandbox. Duplicate, expired and stale replies fail with 409.\n\nRequired local scope: requests:respond. Runs and uploads belong to the calling client.\n\nWithout runs:read the response is a RunReceipt containing only id, provider, status, startedAt and optional finishedAt. Waiting or retrying a request does not grant access to results.",
+        "description": "Use the run ID for id and the pending request ID for requestId. In the test choose Decline, then check GET /v1/runs/{id}/events for request.declined. To answer a question use the actual question IDs. Approvals can allow commands beyond the sandbox. Duplicate, expired and stale replies fail with 409.\n\nRequires `requests:respond`. Runs and uploads belong to the calling client.\n\nWithout runs:read the response is a RunReceipt containing only id, provider, status, startedAt and optional finishedAt. Waiting or retrying a request does not grant access to results.",
         "tags": [
           "Runs"
         ],
@@ -1440,7 +1440,7 @@
       "post": {
         "operationId": "steerRun",
         "summary": "Add an instruction to the active turn",
-        "description": "Returns when Codex accepts the instruction. Use while status is running.\n\nRequired local scope: runs:steer. Runs and uploads belong to the calling client.\n\nWithout runs:read the response is a RunReceipt containing only id, provider, status, startedAt and optional finishedAt. Waiting or retrying a request does not grant access to results.",
+        "description": "Returns when Codex accepts the instruction. Use while status is running. In a managed chat this records the same steering input as the conversation route. Use one route per instruction.\n\nRequires `runs:steer`. Runs and uploads belong to the calling client.\n\nWithout runs:read the response is a RunReceipt containing only id, provider, status, startedAt and optional finishedAt. Waiting or retrying a request does not grant access to results.",
         "tags": [
           "Runs"
         ],
@@ -1506,7 +1506,7 @@
       "post": {
         "operationId": "cancelRun",
         "summary": "Request interruption of an active turn",
-        "description": "Required local scope: runs:cancel. Runs and uploads belong to the calling client.\n\nWithout runs:read the response is a RunReceipt containing only id, provider, status, startedAt and optional finishedAt. Waiting or retrying a request does not grant access to results.",
+        "description": "Requires `runs:cancel`. Runs and uploads belong to the calling client.\n\nWithout runs:read the response is a RunReceipt containing only id, provider, status, startedAt and optional finishedAt. Waiting or retrying a request does not grant access to results.",
         "tags": [
           "Runs"
         ],
@@ -1559,7 +1559,7 @@
       "get": {
         "operationId": "listEvents",
         "summary": "Read a page of activity after a sequence number",
-        "description": "Pass nextAfter as after for the next page. Use this endpoint in Swagger for live polling.\n\nRequired local scope: runs:read. Runs and uploads belong to the calling client.",
+        "description": "Pass nextAfter as after for the next page. Use this endpoint in Swagger for live polling.\n\nRequires `runs:read`. Runs and uploads belong to the calling client.",
         "tags": [
           "Runs"
         ],
@@ -1631,7 +1631,7 @@
       "get": {
         "operationId": "streamEvents",
         "summary": "Follow activity live with server-sent events",
-        "description": "Replays events after the cursor, then follows live. Supports Last-Event-ID. Use the SDK or curl -N for incremental display. Swagger buffers the response.\n\nRequired local scope: runs:read. Runs and uploads belong to the calling client.",
+        "description": "Replays events after the cursor, then follows live. Supports Last-Event-ID. Use the SDK or curl -N for incremental display. Swagger buffers the response.\n\nRequires `runs:read`. Runs and uploads belong to the calling client.",
         "tags": [
           "Runs"
         ],
@@ -1688,6 +1688,775 @@
           }
         },
         "x-required-scope": "runs:read"
+      }
+    },
+    "/v1/conversations": {
+      "post": {
+        "operationId": "createConversation",
+        "summary": "Create a saved chat without starting a turn",
+        "description": "Save the returned id. POST to its messages resource to start a Codex thread on the first prompt. Both providers support continuation. Choose metadata to avoid storing an extra local copy of the text in Steerwick. Codex still stores the native thread. Use standalone Runs for ephemeral work.\n\nRequires `conversations:write`.",
+        "tags": [
+          "Conversations"
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9._:-]+$"
+            },
+            "description": "Choose a fresh unique key per intent. Retry the identical payload and files with that key for up to 24 hours, including after restart. Changed input returns 409. On an uncertain outcome, inspect the chat before taking further action."
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Conversation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Conversation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": "conversations:write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateConversation"
+              },
+              "examples": {
+                "metadata": {
+                  "summary": "Metadata only",
+                  "value": {
+                    "persist": true,
+                    "historyMode": "metadata"
+                  }
+                },
+                "openai": {
+                  "summary": "Expense tracker · OpenAI",
+                  "value": {
+                    "persist": true,
+                    "title": "Expense tracker",
+                    "provider": "openai",
+                    "historyMode": "transcript"
+                  }
+                },
+                "ollama": {
+                  "summary": "Expense tracker · Ollama",
+                  "value": {
+                    "persist": true,
+                    "title": "Expense tracker",
+                    "provider": "ollama",
+                    "historyMode": "transcript"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "listConversations",
+        "summary": "List your chats by recent activity",
+        "description": "Omit provider for both providers. No prompt previews. Refresh from the first page after changes.\n\nRequires `conversations:read`.",
+        "tags": [
+          "Conversations"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "provider",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "openai",
+                "ollama"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 30
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "description": "Use nextCursor from the last page with the same provider filter."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Conversations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Conversations"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": "conversations:read"
+      }
+    },
+    "/v1/conversations/{id}": {
+      "get": {
+        "operationId": "getConversation",
+        "summary": "Reopen a chat and read its current revision",
+        "description": "Use activeRunId for live controls. When state is needs_recovery, inspect the last run and avoid replaying actions.\n\nRequires `conversations:read`.",
+        "tags": [
+          "Conversations"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Conversation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Conversation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": "conversations:read"
+      },
+      "patch": {
+        "operationId": "updateConversation",
+        "summary": "Rename an idle chat or change defaults",
+        "description": "Copy the latest revision into expectedRevision. Send null to clear effort or contextWindow. Changing historyMode to metadata purges stored display text. The original workspace and provider stay fixed.\n\nRequires `conversations:write`.",
+        "tags": [
+          "Conversations"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Conversation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Conversation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": "conversations:write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateConversation"
+              },
+              "examples": {
+                "rename": {
+                  "summary": "Rename the chat",
+                  "value": {
+                    "expectedRevision": 1,
+                    "title": "Offline expense tracker"
+                  }
+                },
+                "purge": {
+                  "summary": "Purge transcript text and stop saving it",
+                  "value": {
+                    "expectedRevision": 1,
+                    "historyMode": "metadata"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteConversation",
+        "summary": "Delete an idle chat and linked run records",
+        "description": "Supply the latest revision. This removes Steerwick history. Codex threads, provider data, file changes and independent copies can remain. Activity logs are retained unless requested. Inspect logFailures afterward.\n\nRequires `conversations:delete` and `runs:delete`.",
+        "tags": [
+          "Conversations"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expectedRevision",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "required": true
+          },
+          {
+            "in": "query",
+            "name": "deleteLogs",
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "description": "Also try to remove linked activity logs."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ConversationDeletion",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationDeletion"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": [
+          "conversations:delete",
+          "runs:delete"
+        ]
+      }
+    },
+    "/v1/conversations/{id}/messages": {
+      "post": {
+        "operationId": "sendMessage",
+        "summary": "Send a prompt as a new turn",
+        "description": "Set waitSeconds to 30 to try a sequence. Save runId immediately. Check run.status and read run.output on completion with runs:read. Without that grant run contains only a receipt. Poll GET /v1/runs/{id} after 202. A busy conversation returns 409. Wait or explicitly steer the active run. Send only the new prompt, without previousRunId or thread IDs.\n\nChoose multipart/form-data for direct files. Put turn settings in options. Ollama does not support connected app mentions or enabled web search. contextWindow applies only to Ollama. Do not combine plan mode and outputSchema. Manual review must be enabled for each turn and on the server. Handle requests through the Runs API.\n\nRequires `conversations:write` and `runs:create`.",
+        "tags": [
+          "Conversations"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "waitSeconds",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 120,
+              "default": 0,
+              "description": "Wait up to this many seconds after start. Returns HTTP 200 for a terminal run within the wait or 202 for a run to poll."
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9._:-]+$"
+            },
+            "description": "Choose a fresh unique key per intent. Retry the identical payload and files with that key for up to 24 hours, including after restart. Changed input returns 409. On an uncertain outcome, inspect the chat before taking further action."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "MessageResponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "MessageResponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": [
+          "conversations:write",
+          "runs:create"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendMessage"
+              },
+              "examples": {
+                "design": {
+                  "summary": "1 · Design the app",
+                  "value": {
+                    "prompt": "Design an expense tracker. Keep transactions local."
+                  }
+                },
+                "schema": {
+                  "summary": "2 · Generate the schema",
+                  "value": {
+                    "prompt": "Generate a SQLite schema for that design."
+                  }
+                },
+                "revision": {
+                  "summary": "Guard against an outdated view",
+                  "value": {
+                    "prompt": "Review my design.",
+                    "expectedRevision": 1
+                  }
+                },
+                "manual": {
+                  "summary": "Allow manual review for this turn",
+                  "value": {
+                    "prompt": "Suggest changes to the database schema.",
+                    "interaction": "manual",
+                    "requestTimeoutSeconds": 120
+                  }
+                }
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "prompt": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64000,
+                    "pattern": "\\S",
+                    "example": "Summarize each attached document in three bullet points."
+                  },
+                  "files": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "binary"
+                    },
+                    "minItems": 1,
+                    "maxItems": 10,
+                    "description": "Repeat files for multiple attachments. Up to 10 attachments, 8 MiB and 256,000 text characters combined. Same file formats as POST /v1/uploads. Files are used for this run without creating upload IDs."
+                  },
+                  "options": {
+                    "type": "string",
+                    "example": "{\"sandbox\":\"read-only\"}",
+                    "description": "JSON object of optional SendMessage fields except prompt, up to 1 MiB. Existing attachments count toward the combined limits."
+                  }
+                },
+                "required": [
+                  "prompt",
+                  "files"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "listMessages",
+        "summary": "Read ordered conversation history",
+        "description": "Open the latest page, ordered oldest first. Use one cursor at a time. Check contentAvailable before displaying text. An unavailable body or a retention gap does not reset the native thread.\n\nRequires `conversations:read` and `runs:read`.",
+        "tags": [
+          "Conversations"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "older",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "description": "Use olderCursor to page backward. Omit newer."
+            }
+          },
+          {
+            "in": "query",
+            "name": "newer",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "description": "Use newerCursor to fetch later messages. Omit older."
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 30
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Messages",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Messages"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": [
+          "conversations:read",
+          "runs:read"
+        ]
+      }
+    },
+    "/v1/conversations/{id}/steer": {
+      "post": {
+        "operationId": "steerConversation",
+        "summary": "Redirect a specific running turn",
+        "description": "Replace expectedRunId with the active run ID. This uses the same operation as POST /v1/runs/{id}/steer. Pick one route per instruction. A late steer returns 409 instead of targeting a different run. Steering cannot resolve a pending approval.\n\nRequires `conversations:read` and `runs:steer`.",
+        "tags": [
+          "Conversations"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "SteerResponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SteerResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": [
+          "conversations:read",
+          "runs:steer"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConversationSteering"
+              },
+              "example": {
+                "expectedRunId": "11111111-1111-4111-8111-111111111111",
+                "message": "Use SQLite for local storage."
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/conversations/{id}/stream": {
+      "get": {
+        "operationId": "streamConversation",
+        "summary": "Stream events for one linked run",
+        "description": "Pin the run ID from the send result. Track the event sequence separately for each run. A 410 means the buffer expired. Refresh the run and messages. Use an SDK or curl -N for live updates as Swagger buffers the stream.\n\nRequires `conversations:read` and `runs:read`.",
+        "tags": [
+          "Conversations"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "runId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]+$"
+            },
+            "description": "Last received event sequence for this run. Takes precedence over after."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Server-sent events. Each data field is a JSON Activity. Closes when the run ends.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "id: 1\ndata: {\"seq\":1,\"type\":\"run.started\",\"at\":\"2026-01-01T00:00:00Z\",\"runId\":\"example\"}\n\n"
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": [
+          "conversations:read",
+          "runs:read"
+        ]
       }
     }
   },
@@ -2369,7 +3138,10 @@
                 "runs:delete",
                 "uploads:write",
                 "requests:read",
-                "requests:respond"
+                "requests:respond",
+                "conversations:read",
+                "conversations:write",
+                "conversations:delete"
               ]
             }
           },
@@ -2506,6 +3278,12 @@
               },
               "idempotency": {
                 "type": "boolean"
+              },
+              "conversations": {
+                "type": "boolean"
+              },
+              "transcripts": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -2514,7 +3292,9 @@
               "uploads",
               "quota",
               "persistence",
-              "idempotency"
+              "idempotency",
+              "conversations",
+              "transcripts"
             ]
           }
         },
@@ -2913,7 +3693,7 @@
           "previousRunId": {
             "type": "string",
             "format": "uuid",
-            "description": "Use the id of the latest finished saved run (not threadId or turnId). Each follow-up returns a new id. OpenAI and Ollama both resume after restart with the same client, workspace, provider and applicable login while the saved thread and run record are available. The model is inherited by default."
+            "description": "Use the id of the latest finished standalone saved run. For a run with conversationId, send the next prompt via Conversations instead. Each follow-up returns a new id. OpenAI and Ollama both resume after restart with the same client, workspace, provider and applicable login while the saved thread and run record are available. The model is inherited by default."
           },
           "mode": {
             "type": "string",
@@ -3113,6 +3893,22 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "conversationId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Present on a run managed by Conversations."
+          },
+          "previousRunId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Predecessor in a managed chat, when present."
+          },
+          "ordinal": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "One-based position of the run in its conversation."
           },
           "workspace": {
             "type": "string",
@@ -3442,6 +4238,889 @@
         "required": [
           "error",
           "code"
+        ]
+      },
+      "CreateConversation": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "persist": {
+            "type": "boolean",
+            "const": true,
+            "description": "Explicit consent to native Codex thread persistence. Codex can retain input, attachments and answers even in metadata mode."
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "openai",
+              "ollama"
+            ],
+            "description": "Fixed for this chat. Defaults to openai."
+          },
+          "workspace": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "pattern": "\\S",
+            "description": "Existing directory under the app root. Use a relative subdirectory or an allowed absolute path. No ~ expansion or parent traversal. Omit to inherit the app root or the saved thread directory."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "pattern": "\\S"
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "description": "Use a selectable id from GET /v1/models?provider=... or omit to use that provider’s default."
+          },
+          "effort": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Case-insensitive effort id or label from the selected model. Light maps to low. Defaults to the model default."
+          },
+          "sandbox": {
+            "type": "string",
+            "enum": [
+              "read-only",
+              "workspace-write"
+            ],
+            "description": "Defaults to read-only. Choose workspace-write explicitly at creation with both app and server authorization. Later changes can only narrow access."
+          },
+          "contextWindow": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "Ollama only. Reapplied on every turn unless overridden. Defaults to 65,536 tokens or the model limit, whichever is lower."
+          },
+          "historyMode": {
+            "type": "string",
+            "enum": [
+              "metadata",
+              "transcript"
+            ],
+            "description": "metadata by default. transcript opts in to local copies of prompts, accepted steering inputs and final answers. Changing to metadata purges saved bodies. Switching back only affects future text."
+          }
+        },
+        "required": [
+          "persist"
+        ]
+      },
+      "UpdateConversation": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "pattern": "\\S"
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "description": "Use a selectable id from GET /v1/models?provider=... or omit to use that provider’s default."
+          },
+          "effort": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "description": "Case-insensitive effort id or label from the selected model. Light maps to low. Defaults to the model default."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sandbox": {
+            "type": "string",
+            "enum": [
+              "read-only",
+              "workspace-write"
+            ],
+            "description": "Defaults to read-only. Choose workspace-write explicitly at creation with both app and server authorization. Later changes can only narrow access."
+          },
+          "contextWindow": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991,
+                "description": "Ollama only. Reapplied on every turn unless overridden. Defaults to 65,536 tokens or the model limit, whichever is lower."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "historyMode": {
+            "type": "string",
+            "enum": [
+              "metadata",
+              "transcript"
+            ],
+            "description": "metadata by default. transcript opts in to local copies of prompts, accepted steering inputs and final answers. Changing to metadata purges saved bodies. Switching back only affects future text."
+          }
+        },
+        "required": [
+          "expectedRevision"
+        ],
+        "minProperties": 2
+      },
+      "Conversation": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "pattern": "\\S"
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "openai",
+              "ollama"
+            ]
+          },
+          "model": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string"
+          },
+          "sandbox": {
+            "type": "string",
+            "enum": [
+              "read-only",
+              "workspace-write"
+            ]
+          },
+          "contextWindow": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "historyMode": {
+            "type": "string",
+            "enum": [
+              "metadata",
+              "transcript"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "empty",
+              "starting",
+              "running",
+              "idle",
+              "needs_recovery"
+            ]
+          },
+          "activeRunId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latestRunId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastCompletedRunId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latestStatus": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "running",
+                  "cancelling",
+                  "completed",
+                  "cancelled",
+                  "failed",
+                  "timed_out",
+                  "interrupted"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pendingRequests": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "canSend": {
+            "type": "boolean",
+            "description": "Indicates whether the chat can accept another prompt. The server rechecks authorization, provider readiness and capacity when sending."
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "provider",
+          "workspace",
+          "sandbox",
+          "historyMode",
+          "createdAt",
+          "updatedAt",
+          "expiresAt",
+          "revision",
+          "state",
+          "activeRunId",
+          "latestRunId",
+          "lastCompletedRunId",
+          "latestStatus",
+          "pendingRequests",
+          "canSend"
+        ]
+      },
+      "Conversations": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "conversations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Conversation"
+            }
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "conversations",
+          "nextCursor"
+        ]
+      },
+      "ConversationDeletion": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deleted": {
+            "type": "boolean"
+          },
+          "runsDeleted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "logsDeleted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "logFailures": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "notice": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "deleted",
+          "runsDeleted",
+          "logsDeleted",
+          "logFailures",
+          "notice"
+        ]
+      },
+      "SendMessage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64000,
+            "pattern": "\\S"
+          },
+          "sandbox": {
+            "type": "string",
+            "enum": [
+              "read-only",
+              "workspace-write"
+            ],
+            "description": "May narrow permissions for this and all subsequent turns."
+          },
+          "contextWindow": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "Override the Ollama context window for this turn."
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "uploadId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "Copy the id returned by POST /v1/uploads before expiresAt."
+                    },
+                    "detail": {
+                      "type": "string",
+                      "enum": [
+                        "auto",
+                        "low",
+                        "high",
+                        "original"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "uploadId"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 180
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256000
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "text"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 180
+                    },
+                    "base64": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 11184812
+                    },
+                    "detail": {
+                      "type": "string",
+                      "enum": [
+                        "auto",
+                        "low",
+                        "high",
+                        "original"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "base64"
+                  ]
+                }
+              ]
+            },
+            "maxItems": 10,
+            "description": "Upload IDs, UTF-8 text, or base64 files with extensions. Combined 8 MiB, 256,000 text characters. Image detail is optional."
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 180
+            },
+            "uniqueItems": true,
+            "maxItems": 16,
+            "description": "Exact enabled skill names from GET /v1/skills."
+          },
+          "mentions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 180
+            },
+            "uniqueItems": true,
+            "maxItems": 16,
+            "description": "Installed app and plugin IDs from GET /v1/integrations."
+          },
+          "interaction": {
+            "type": "string",
+            "enum": [
+              "none",
+              "manual"
+            ],
+            "description": "none by default. manual requires STEERWICK_MANUAL_REQUESTS=1. Your app must handle request.pending."
+          },
+          "executionTimeoutSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400,
+            "description": "Overall execution deadline for the turn. Defaults to the configured server maximum (normally 3,600 seconds). Check GET /v1/capabilities for maxRunSeconds. Independent of waitSeconds and approval expiry."
+          },
+          "requestTimeoutSeconds": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 600,
+            "description": "Manual mode only. Unanswered requests expire after 120 seconds by default."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "default",
+              "plan"
+            ],
+            "description": "Optional native Codex collaboration mode (experimental). Plan mode returns a proposed plan. Enable manual interaction for questions."
+          },
+          "webSearch": {
+            "type": "string",
+            "enum": [
+              "disabled",
+              "cached",
+              "indexed",
+              "live"
+            ]
+          },
+          "verbosity": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "reasoningSummary": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "concise",
+              "detailed",
+              "none"
+            ]
+          },
+          "serviceTier": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "default or an id from model.serviceTiers. Faster tiers may consume more allowance."
+          },
+          "outputSchema": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "object"
+                ]
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "additionalProperties": true,
+            "description": "Bounded JSON Schema for a structured object. Use typed properties, required and boolean additionalProperties. No references, regex or combinators. Results are validated locally."
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "description": "Override the conversation model for this turn."
+          },
+          "effort": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Override reasoning effort for this turn."
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "prompt"
+        ]
+      },
+      "ConversationSteering": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "expectedRunId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64000,
+            "pattern": "\\S"
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "uploadId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "Copy the id returned by POST /v1/uploads before expiresAt."
+                    },
+                    "detail": {
+                      "type": "string",
+                      "enum": [
+                        "auto",
+                        "low",
+                        "high",
+                        "original"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "uploadId"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 180
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256000
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "text"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 180
+                    },
+                    "base64": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 11184812
+                    },
+                    "detail": {
+                      "type": "string",
+                      "enum": [
+                        "auto",
+                        "low",
+                        "high",
+                        "original"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "base64"
+                  ]
+                }
+              ]
+            },
+            "maxItems": 10,
+            "description": "Upload IDs, UTF-8 text, or base64 files with extensions. Combined 8 MiB, 256,000 text characters. Image detail is optional."
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 180
+            },
+            "uniqueItems": true,
+            "maxItems": 16,
+            "description": "Exact enabled skill names from GET /v1/skills."
+          },
+          "mentions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 180
+            },
+            "uniqueItems": true,
+            "maxItems": 16,
+            "description": "Installed app and plugin IDs from GET /v1/integrations."
+          }
+        },
+        "required": [
+          "expectedRunId",
+          "message"
+        ]
+      },
+      "MessageResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "conversationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "messageId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "cancelling",
+              "completed",
+              "cancelled",
+              "failed",
+              "timed_out",
+              "interrupted"
+            ]
+          },
+          "run": {
+            "$ref": "#/components/schemas/RunResponse"
+          }
+        },
+        "required": [
+          "conversationId",
+          "messageId",
+          "runId",
+          "status",
+          "run"
+        ]
+      },
+      "SteerResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "conversationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "messageId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "conversationId",
+          "messageId",
+          "runId"
+        ]
+      },
+      "Message": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "prompt",
+              "steer",
+              "reply"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "cancelling",
+              "completed",
+              "cancelled",
+              "failed",
+              "timed_out",
+              "interrupted"
+            ]
+          },
+          "contentAvailable": {
+            "type": "boolean"
+          },
+          "text": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "conversationId",
+          "runId",
+          "seq",
+          "role",
+          "kind",
+          "createdAt",
+          "status",
+          "contentAvailable"
+        ]
+      },
+      "Messages": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Message"
+            }
+          },
+          "olderCursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "newerCursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hasGaps": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "messages",
+          "olderCursor",
+          "newerCursor",
+          "hasGaps"
         ]
       }
     }

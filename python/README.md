@@ -77,7 +77,65 @@ if access["sandbox"] == "workspace-write":
 
 Both JSON and multipart starts use `schema.Start`. Set `workspace` to a permitted absolute path or relative child. Omit it for the app root. App tokens default to `read-only`. Writes require `STEERWICK_SANDBOX=workspace-write` on the server and `--sandbox workspace-write` on the token. A saved thread keeps its folder and cannot gain write access after a read-only turn. Catch `SteerwickError` and inspect `exc.code` for `WORKSPACE_DENIED`, `SANDBOX_DENIED` or `WORKSPACE_CONFLICT`. See the [developer guide](../docs/developer-guide.md#configure-two-applications).
 
-## Conversation and review
+## Conversations in v1.10.0
+
+Issue a chat credential with `conversations:read,conversations:write,runs:create,runs:read`. Add `runs:steer` or `runs:cancel` for live controls. Keep the same credential and save **one conversation ID** per chat. Steerwick tracks the latest run and Codex resumes the thread for each new prompt. Choose `ollama` for a selectable local model or create a separate `openai` chat to use your eligible Codex login and plan allowance.
+
+```python
+import os
+from steerwick import SteerwickClient
+
+client = SteerwickClient(os.environ["STEERWICK_TOKEN"])
+chat = client.create_conversation({
+    "title": "Garden", "provider": "ollama", "persist": True, "historyMode": "transcript",
+})
+print("Save this conversation ID", chat.id)
+for prompt in ["My garden gets four hours of sun.", "Which herbs would thrive there?"]:
+    run = chat.send(prompt, timeout=90)
+    if run["status"] != "completed":
+        raise RuntimeError((run["id"], run["status"]))
+    print(run.get("output"))
+
+reopened = client.get_conversation(chat.id)
+page = reopened.messages(limit=20)
+for entry in page["messages"]:
+    print(entry["kind"], entry.get("text", "[unavailable]"))
+```
+
+`persist: True` explicitly permits saved native context. Codex may retain prompts, files and replies. `historyMode: "transcript"` opts into separate local storage of visible text. Omit it for metadata only. Check `contentAvailable`, `truncated` and `hasGaps` before rendering history. Browse chats with `client.list_conversations(provider="ollama")` and use `nextCursor` as `cursor`. Load previous messages with `chat.messages(older=page["olderCursor"])` when the cursor is available.
+
+### Interactive turns
+
+Use `start_message` to get the run ID immediately. This example continues the chat above. Run streaming in a background thread if the app needs to accept user input while the model works.
+
+```python
+import uuid
+
+body = {"prompt": "Make a planting plan.", "expectedRevision": reopened.info["revision"]}
+key = str(uuid.uuid4())
+started = reopened.start_message(
+    body, files=[("pots.txt", b"Two pots, each 20 cm wide.")], idempotency_key=key,
+)
+run_id = started["runId"]
+for event in reopened.stream(run_id):
+    if event["type"] == "message.delta":
+        print(event.get("text", ""), end="", flush=True)
+final = client.get_run(run_id)
+reopened.refresh()
+print(final["status"], reopened.info["state"])
+```
+
+While the turn is active, an input handler can call `reopened.steer(run_id, "Prefer basil.")` or `client.steer_run(run_id, "Prefer basil.")`. Choose one route per instruction. A stale steer cannot redirect the next turn. Use `client.cancel_run(run_id)` to stop, and the [manual review methods](#standalone-continuation-and-review) to resolve requests. An event cursor belongs to one run.
+
+- `send` waits for completion, pending input or the caller's polling deadline, returning the current `schema.RunResponse`. Without `runs:read` it returns the receipt immediately. A wait deadline leaves work active. Inspect the ID and status before continuing.
+- `start_message` returns a `schema.MessageResponse` with `messageId`, `conversationId`, `runId`, `status` and `run`. Both methods accept a prompt string or `schema.SendMessage` dictionary. Omit `previousRunId` on managed chats. Direct methods include `client.start_message(id, body)`, `list_messages`, `steer_conversation` and `stream_conversation`.
+- The handle supplies its last observed revision. `send` refreshes it on terminal completion with read access. Call `refresh()` after interactive work or a revision conflict. Inspect changes before submitting again. A busy chat rejects a second prompt with 409.
+- Creates and sends generate fresh retry keys by default. To recover across restarts, save your own key and original input, including revision and file bytes, before submission. For up to 24 hours, retry the identical request with the same `idempotency_key` argument. Never automatically repeat steering, approval or cancellation.
+- Rename with `chat.update({"title": "Herbs"})`. Switching to `historyMode: "metadata"` purges saved display text. To delete an idle chat and its managed runs use `chat.delete(delete_logs=True)` with `conversations:delete,runs:delete`. Check `logFailures` and `notice`. Native Codex history stays separate.
+
+See the [Conversations walkthrough](../docs/conversations.md) for HTTP examples, account checks and recovery, and the [architecture guide](../docs/architecture.md#conversations-runs-and-threads) for how threads relate to messages and runs.
+
+## Standalone continuation and review
 
 [Build a multi-turn chat with OpenAI or Ollama](https://github.com/yudupi/steerwick/blob/main/docs/multi-turn.md#python-sdk). The example saves the latest run ID for each follow-up so Codex can resume the thread without your app resending the transcript.
 

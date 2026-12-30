@@ -1,5 +1,6 @@
 // The emitted contract drives both the HTTP router and the TypeScript client.
 import { writeFileSync } from 'node:fs'
+import manifest from '../package.json' with { type: 'json' }
 import { scopes as appScopes } from '../src/access.js'
 import { sandboxes } from '../src/workspaces.js'
 
@@ -228,6 +229,8 @@ const schemas = {
       quota: bool,
       persistence: bool,
       idempotency: bool,
+      conversations: bool,
+      transcripts: bool,
     }),
   }),
   Health: object({ status: { const: 'ok', type: 'string' } }),
@@ -316,7 +319,7 @@ const schemas = {
       previousRunId: {
         ...uuid,
         description:
-          'Use the id of the latest finished saved run (not threadId or turnId). Each follow-up returns a new id. OpenAI and Ollama both resume after restart with the same client, workspace, provider and applicable login while the saved thread and run record are available. The model is inherited by default.',
+          'Use the id of the latest finished standalone saved run. For a run with conversationId, send the next prompt via Conversations instead. Each follow-up returns a new id. OpenAI and Ollama both resume after restart with the same client, workspace, provider and applicable login while the saved thread and run record are available. The model is inherited by default.',
       },
       mode: {
         ...one('default', 'plan'),
@@ -363,6 +366,9 @@ const schemas = {
   Run: object(
     {
       id: { ...str, format: 'uuid' },
+      conversationId: { ...uuid, description: 'Present on a run managed by Conversations.' },
+      previousRunId: { ...uuid, description: 'Predecessor in a managed chat, when present.' },
+      ordinal: { ...tokenWindow, description: 'One-based position of the run in its conversation.' },
       workspace: { ...str, description: 'Effective physical directory used for the run.' },
       sandbox,
       provider,
@@ -453,9 +459,164 @@ const schemas = {
   Events: object({ events: array(ref('Activity')), nextAfter: num, hasMore: bool }),
   Error: object({ error: str, code: str, retryAfterSeconds: num }, ['error', 'code']),
 }
+
+const title = { ...str, minLength: 1, maxLength: 120, pattern: '\\S' }
+const revision = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER }
+const historyMode = one('metadata', 'transcript')
+const nullable = (schema) => ({ anyOf: [schema, { type: 'null' }] })
+const cursor = { ...str, minLength: 1, maxLength: 2048 }
+const start = schemas.Start.properties
+const defaults = {
+  title,
+  model: start.model,
+  effort: start.effort,
+  sandbox: {
+    ...sandbox,
+    description:
+      'Defaults to read-only. Choose workspace-write explicitly at creation with both app and server authorization. Later changes can only narrow access.',
+  },
+  contextWindow: {
+    ...tokenWindow,
+    description:
+      'Ollama only. Reapplied on every turn unless overridden. Defaults to 65,536 tokens or the model limit, whichever is lower.',
+  },
+  historyMode: {
+    ...historyMode,
+    description:
+      'metadata by default. transcript opts in to local copies of prompts, accepted steering inputs and final answers. Changing to metadata purges saved bodies. Switching back only affects future text.',
+  },
+}
+schemas.CreateConversation = object(
+  {
+    persist: {
+      ...bool,
+      const: true,
+      description:
+        'Explicit consent to native Codex thread persistence. Codex can retain input, attachments and answers even in metadata mode.',
+    },
+    provider: { ...provider, description: 'Fixed for this chat. Defaults to openai.' },
+    workspace: start.workspace,
+    ...defaults,
+  },
+  ['persist'],
+)
+schemas.UpdateConversation = {
+  ...object(
+    {
+      expectedRevision: revision,
+      ...defaults,
+      effort: nullable(defaults.effort),
+      contextWindow: nullable(defaults.contextWindow),
+    },
+    ['expectedRevision'],
+  ),
+  minProperties: 2,
+}
+schemas.Conversation = object(
+  {
+    id: uuid,
+    title,
+    provider,
+    model: str,
+    effort: str,
+    workspace: str,
+    sandbox,
+    contextWindow: tokenWindow,
+    historyMode,
+    createdAt: time,
+    updatedAt: time,
+    expiresAt: time,
+    revision,
+    state: one('empty', 'starting', 'running', 'idle', 'needs_recovery'),
+    activeRunId: nullable(uuid),
+    latestRunId: nullable(uuid),
+    lastCompletedRunId: nullable(uuid),
+    latestStatus: nullable(runStatus),
+    pendingRequests: num,
+    canSend: {
+      ...bool,
+      description:
+        'Indicates whether the chat can accept another prompt. The server rechecks authorization, provider readiness and capacity when sending.',
+    },
+  },
+  [
+    'id',
+    'title',
+    'provider',
+    'workspace',
+    'sandbox',
+    'historyMode',
+    'createdAt',
+    'updatedAt',
+    'expiresAt',
+    'revision',
+    'state',
+    'activeRunId',
+    'latestRunId',
+    'lastCompletedRunId',
+    'latestStatus',
+    'pendingRequests',
+    'canSend',
+  ],
+)
+schemas.Conversations = object({
+  conversations: array(ref('Conversation')),
+  nextCursor: nullable(cursor),
+})
+schemas.ConversationDeletion = object({
+  deleted: bool,
+  runsDeleted: num,
+  logsDeleted: num,
+  logFailures: num,
+  notice: str,
+})
+const turnOptions = { ...start }
+for (const field of ['provider', 'workspace', 'persist', 'previousRunId']) delete turnOptions[field]
+schemas.SendMessage = object(
+  {
+    ...turnOptions,
+    model: { ...start.model, description: 'Override the conversation model for this turn.' },
+    effort: { ...start.effort, description: 'Override reasoning effort for this turn.' },
+    contextWindow: { ...tokenWindow, description: 'Override the Ollama context window for this turn.' },
+    sandbox: { ...sandbox, description: 'May narrow permissions for this and all subsequent turns.' },
+    expectedRevision: revision,
+  },
+  ['prompt'],
+)
+schemas.ConversationSteering = object({ expectedRunId: uuid, ...schemas.Steering.properties }, [
+  'expectedRunId',
+  'message',
+])
+const receipt = { conversationId: uuid, messageId: uuid, runId: uuid }
+schemas.MessageResponse = object({ ...receipt, status: runStatus, run: ref('RunResponse') })
+schemas.SteerResponse = object(receipt)
+schemas.Message = object(
+  {
+    id: uuid,
+    conversationId: uuid,
+    runId: uuid,
+    seq: num,
+    role: one('user', 'assistant'),
+    kind: one('prompt', 'steer', 'reply'),
+    createdAt: time,
+    status: runStatus,
+    contentAvailable: bool,
+    text: str,
+    truncated: bool,
+  },
+  ['id', 'conversationId', 'runId', 'seq', 'role', 'kind', 'createdAt', 'status', 'contentAvailable'],
+)
+schemas.Messages = object({
+  messages: array(ref('Message')),
+  olderCursor: nullable(cursor),
+  newerCursor: nullable(cursor),
+  hasGaps: bool,
+})
 const content = (schema) => ({ 'application/json': { schema } })
 const response = (name) => ({ description: name, content: content(ref(name)) })
 const run = '/v1/runs/{id}'
+const conversations = '/v1/conversations'
+const chat = conversations + '/{id}'
 const paths = {}
 const scopes = {
   getMonitor: 'monitor:read',
@@ -482,6 +643,15 @@ const scopes = {
   streamEvents: 'runs:read',
   listRequests: 'requests:read',
   respondToRequest: 'requests:respond',
+  createConversation: 'conversations:write',
+  listConversations: 'conversations:read',
+  getConversation: 'conversations:read',
+  updateConversation: 'conversations:write',
+  deleteConversation: ['conversations:delete', 'runs:delete'],
+  sendMessage: ['conversations:write', 'runs:create'],
+  listMessages: ['conversations:read', 'runs:read'],
+  steerConversation: ['conversations:read', 'runs:steer'],
+  streamConversation: ['conversations:read', 'runs:read'],
 }
 function endpoint(method, path, operationId, summary, returns, options = {}) {
   const { body, example, examples, description, query = [], code = 200 } = options
@@ -515,7 +685,28 @@ function endpoint(method, path, operationId, summary, returns, options = {}) {
     },
     after: { ...num, default: 0 },
   }
-  for (const name of query) parameters.push({ in: 'query', name, schema: querySchemas[name] })
+  const isChat = path.startsWith(conversations)
+  if (isChat)
+    Object.assign(querySchemas, {
+      provider,
+      limit: { ...num, minimum: 1, maximum: 100, default: 30 },
+      cursor: {
+        ...cursor,
+        description: 'Use nextCursor from the last page with the same provider filter.',
+      },
+      older: { ...cursor, description: 'Use olderCursor to page backward. Omit newer.' },
+      newer: { ...cursor, description: 'Use newerCursor to fetch later messages. Omit older.' },
+      expectedRevision: revision,
+      deleteLogs: { ...bool, default: false, description: 'Also try to remove linked activity logs.' },
+      runId: uuid,
+    })
+  for (const name of query)
+    parameters.push({
+      in: 'query',
+      name,
+      schema: querySchemas[name],
+      ...(['expectedRevision', 'runId'].includes(name) && { required: true }),
+    })
   const success =
     options.streamResponse ??
     (returns === 'stream'
@@ -535,7 +726,7 @@ function endpoint(method, path, operationId, summary, returns, options = {}) {
     operationId,
     summary,
     description,
-    tags: [path.startsWith('/v1/runs') ? 'Runs' : 'Discovery'],
+    tags: [isChat ? 'Conversations' : path.startsWith('/v1/runs') ? 'Runs' : 'Discovery'],
     parameters,
     responses: {
       [code]: success,
@@ -554,15 +745,16 @@ function endpoint(method, path, operationId, summary, returns, options = {}) {
   }
   if (path !== '/health') {
     const scope = scopes[operationId]
-    if (!scope || (scope !== 'owner' && !appScopes.includes(scope)))
+    const required = [scope].flat()
+    if (!required.length || required.some((grant) => grant !== 'owner' && !appScopes.includes(grant)))
       throw Error('Specify required access for ' + operationId)
     op['x-required-scope'] = scope
     op.description =
       (description ? description + '\n\n' : '') +
       (scope === 'owner'
         ? 'Owner token only.'
-        : 'Required local scope: ' +
-          scope +
+        : 'Requires ' +
+          required.map((grant) => '`' + grant + '`').join(' and ') +
           '.' +
           (path.startsWith('/v1/runs') || path.startsWith('/v1/uploads')
             ? ' Runs and uploads belong to the calling client.'
@@ -621,7 +813,7 @@ endpoint(
 endpoint('delete', run, 'deleteRun', 'Delete a finished run from adapter history', 'Deleted', {
   query: ['deleteLog'],
   description:
-    'Only a finished run belonging to this client can be deleted. CLI-managed threads are unaffected.',
+    'Only a finished standalone run belonging to this client can be deleted. For a managed chat, use DELETE /v1/conversations/{id}. CLI-managed threads are unaffected.',
 })
 endpoint(
   'get',
@@ -910,7 +1102,7 @@ endpoint('post', '/v1/runs', 'startRun', 'Start a new Codex turn', 'RunResponse'
 paths['/v1/runs'].post.responses[409] = {
   ...response('Error'),
   description:
-    'The workspace differs from the saved thread (WORKSPACE_CONFLICT), the turn is no longer resumable or the idempotency key conflicts with an earlier start.',
+    'The workspace differs from the saved thread (WORKSPACE_CONFLICT), the turn is no longer resumable or the idempotency key conflicts with an earlier start. For CONVERSATION_MANAGED, send a new prompt with POST /v1/conversations/{id}/messages.',
 }
 paths['/v1/runs'].post.responses[403] = {
   ...response('Error'),
@@ -976,7 +1168,8 @@ endpoint(
 endpoint('post', run + '/steer', 'steerRun', 'Add an instruction to the active turn', 'RunResponse', {
   body: 'Steering',
   example: { message: 'Focus on the setup steps and keep the answer under 100 words.' },
-  description: 'Returns when Codex accepts the instruction. Use while status is running.',
+  description:
+    'Returns when Codex accepts the instruction. Use while status is running. In a managed chat this records the same steering input as the conversation route. Use one route per instruction.',
 })
 endpoint('post', run + '/cancel', 'cancelRun', 'Request interruption of an active turn', 'RunResponse', {
   code: 202,
@@ -1005,13 +1198,173 @@ endpoint(
       'Replays events after the cursor, then follows live. Supports Last-Event-ID. Use the SDK or curl -N for incremental display. Swagger buffers the response.',
   },
 )
+const retryKey = {
+  ...paths['/v1/runs'].post.parameters.find((param) => param.name === 'Idempotency-Key'),
+  description:
+    'Choose a fresh unique key per intent. Retry the identical payload and files with that key for up to 24 hours, including after restart. Changed input returns 409. On an uncertain outcome, inspect the chat before taking further action.',
+}
+endpoint(
+  'post',
+  conversations,
+  'createConversation',
+  'Create a saved chat without starting a turn',
+  'Conversation',
+  {
+    code: 201,
+    body: 'CreateConversation',
+    description:
+      'Save the returned id. POST to its messages resource to start a Codex thread on the first prompt. Both providers support continuation. Choose metadata to avoid storing an extra local copy of the text in Steerwick. Codex still stores the native thread. Use standalone Runs for ephemeral work.',
+    examples: {
+      metadata: { summary: 'Metadata only', value: { persist: true, historyMode: 'metadata' } },
+      openai: {
+        summary: 'Expense tracker · OpenAI',
+        value: {
+          persist: true,
+          title: 'Expense tracker',
+          provider: 'openai',
+          historyMode: 'transcript',
+        },
+      },
+      ollama: {
+        summary: 'Expense tracker · Ollama',
+        value: {
+          persist: true,
+          title: 'Expense tracker',
+          provider: 'ollama',
+          historyMode: 'transcript',
+        },
+      },
+    },
+  },
+)
+paths[conversations].post.parameters.push(retryKey)
+endpoint(
+  'get',
+  conversations,
+  'listConversations',
+  'List your chats by recent activity',
+  'Conversations',
+  {
+    query: ['provider', 'limit', 'cursor'],
+    description:
+      'Omit provider for both providers. No prompt previews. Refresh from the first page after changes.',
+  },
+)
+endpoint('get', chat, 'getConversation', 'Reopen a chat and read its current revision', 'Conversation', {
+  description:
+    'Use activeRunId for live controls. When state is needs_recovery, inspect the last run and avoid replaying actions.',
+})
+endpoint('patch', chat, 'updateConversation', 'Rename an idle chat or change defaults', 'Conversation', {
+  body: 'UpdateConversation',
+  description:
+    'Copy the latest revision into expectedRevision. Send null to clear effort or contextWindow. Changing historyMode to metadata purges stored display text. The original workspace and provider stay fixed.',
+  examples: {
+    rename: {
+      summary: 'Rename the chat',
+      value: { expectedRevision: 1, title: 'Offline expense tracker' },
+    },
+    purge: {
+      summary: 'Purge transcript text and stop saving it',
+      value: { expectedRevision: 1, historyMode: 'metadata' },
+    },
+  },
+})
+endpoint('post', chat + '/messages', 'sendMessage', 'Send a prompt as a new turn', 'MessageResponse', {
+  body: 'SendMessage',
+  query: ['waitSeconds'],
+  code: 202,
+  description:
+    'Set waitSeconds to 30 to try a sequence. Save runId immediately. Check run.status and read run.output on completion with runs:read. Without that grant run contains only a receipt. Poll GET /v1/runs/{id} after 202. A busy conversation returns 409. Wait or explicitly steer the active run. Send only the new prompt, without previousRunId or thread IDs.\n\n' +
+    'Choose multipart/form-data for direct files. Put turn settings in options. Ollama does not support connected app mentions or enabled web search. contextWindow applies only to Ollama. Do not combine plan mode and outputSchema. Manual review must be enabled for each turn and on the server. Handle requests through the Runs API.',
+  examples: {
+    design: {
+      summary: '1 · Design the app',
+      value: { prompt: 'Design an expense tracker. Keep transactions local.' },
+    },
+    schema: {
+      summary: '2 · Generate the schema',
+      value: { prompt: 'Generate a SQLite schema for that design.' },
+    },
+    revision: {
+      summary: 'Guard against an outdated view',
+      value: { prompt: 'Review my design.', expectedRevision: 1 },
+    },
+    manual: {
+      summary: 'Allow manual review for this turn',
+      value: {
+        prompt: 'Suggest changes to the database schema.',
+        interaction: 'manual',
+        requestTimeoutSeconds: 120,
+      },
+    },
+  },
+})
+const sendMessage = paths[chat + '/messages'].post
+sendMessage.parameters.push(retryKey)
+sendMessage.responses[200] = response('MessageResponse')
+const multipartMessage = structuredClone(
+  paths['/v1/runs'].post.requestBody.content['multipart/form-data'],
+)
+multipartMessage.schema.properties.options = {
+  ...str,
+  example: '{"sandbox":"read-only"}',
+  description:
+    'JSON object of optional SendMessage fields except prompt, up to 1 MiB. Existing attachments count toward the combined limits.',
+}
+sendMessage.requestBody.content['multipart/form-data'] = multipartMessage
+endpoint('get', chat + '/messages', 'listMessages', 'Read ordered conversation history', 'Messages', {
+  query: ['older', 'newer', 'limit'],
+  description:
+    'Open the latest page, ordered oldest first. Use one cursor at a time. Check contentAvailable before displaying text. An unavailable body or a retention gap does not reset the native thread.',
+})
+endpoint(
+  'post',
+  chat + '/steer',
+  'steerConversation',
+  'Redirect a specific running turn',
+  'SteerResponse',
+  {
+    body: 'ConversationSteering',
+    example: {
+      expectedRunId: '11111111-1111-4111-8111-111111111111',
+      message: 'Use SQLite for local storage.',
+    },
+    description:
+      'Replace expectedRunId with the active run ID. This uses the same operation as POST /v1/runs/{id}/steer. Pick one route per instruction. A late steer returns 409 instead of targeting a different run. Steering cannot resolve a pending approval.',
+  },
+)
+endpoint('get', chat + '/stream', 'streamConversation', 'Stream events for one linked run', 'stream', {
+  query: ['runId', 'after'],
+  description:
+    'Pin the run ID from the send result. Track the event sequence separately for each run. A 410 means the buffer expired. Refresh the run and messages. Use an SDK or curl -N for live updates as Swagger buffers the stream.',
+})
+paths[chat + '/stream'].get.parameters.push({
+  name: 'Last-Event-ID',
+  in: 'header',
+  schema: { ...str, pattern: '^[0-9]+$' },
+  description: 'Last received event sequence for this run. Takes precedence over after.',
+})
+endpoint(
+  'delete',
+  chat,
+  'deleteConversation',
+  'Delete an idle chat and linked run records',
+  'ConversationDeletion',
+  {
+    query: ['expectedRevision', 'deleteLogs'],
+    description:
+      'Supply the latest revision. This removes Steerwick history. Codex threads, provider data, file changes and independent copies can remain. Activity logs are retained unless requested. Inspect logFailures afterward.',
+  },
+)
 const spec = {
   openapi: '3.1.0',
   info: {
     title: 'Steerwick',
-    version: '1.9.0',
+    version: manifest.version,
     description:
-      'Start, monitor and steer agents from your own applications. Steerwick runs on your computer and connects to the Codex CLI with your ChatGPT plan or a local Ollama model. Run `npm run --silent token -- create demo discovery:read,runs:create,runs:read` in a private terminal and paste the token value into **Authorize**. Use `GET /v1/access` to inspect your grants. Protected endpoints share 60 requests per one-second window per server, including failed authentication. On `REQUEST_RATE_LIMITED` (HTTP 429), wait for `Retry-After` before retrying. A token defaults to read-only. For edits, set STEERWICK_SANDBOX=workspace-write at startup and issue the token with `--workspace /absolute/path --sandbox workspace-write` under an allowed server root. For a quota display use `npm run --silent token create dashboard` and copy only the token field. Visit [the local dashboard](/dashboard) for monitoring. Check GET /v1/capabilities for readiness. Never paste an OpenAI key or a ChatGPT credential. Use GET /v1/providers and GET /v1/models to choose a provider and model. GET /v1/session requires an OpenAI login.',
+      'Start, monitor and steer agents from your own applications. Steerwick runs on your computer and connects to the Codex CLI with your ChatGPT plan or a local Ollama model. Run `npm run --silent token -- create demo discovery:read,runs:create,runs:read` in a private terminal and paste the token value into **Authorize**. Use `GET /v1/access` to inspect your grants.\n\n' +
+      '**Try a saved chat**\n\nRun `npm run --silent token -- create chat discovery:read,conversations:read,conversations:write,runs:create,runs:read,runs:steer`. Authorize with that app token. Open **Conversations**, create a chat, then send the two expense tracker prompts using the same conversation ID. Sending starts real model work. The service manages continuation. Use **Runs** for individual actions, approvals and cancellation with the corresponding grants.\n\n' +
+      'Protected endpoints share 60 requests per one-second window per server, including failed authentication. On `REQUEST_RATE_LIMITED` (HTTP 429), wait for `Retry-After` before retrying. A token defaults to read-only. For edits, set STEERWICK_SANDBOX=workspace-write at startup and issue the token with `--workspace /absolute/path --sandbox workspace-write` under an allowed server root. For a quota display use `npm run --silent token create dashboard` and copy only the token field. Visit [the local dashboard](/dashboard) for monitoring. Check GET /v1/capabilities for readiness. Never paste an OpenAI key or a ChatGPT credential. Use GET /v1/providers and GET /v1/models to choose a provider and model. GET /v1/session requires an OpenAI login.',
   },
   servers: [{ url: '/' }],
   security: [{ localToken: [] }],

@@ -8,6 +8,10 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { SteerwickClient, EventCursorExpiredError } from 'steerwick-client'
 import { capabilities } from '../src/capabilities.js'
+import { Runs } from '../src/runs.js'
+import { Access } from '../src/access.js'
+import { build } from '../src/http.js'
+import { ollamaModels } from '../src/ollama.js'
 import { readNotes, summarize } from '../examples/notes/index.js'
 
 const id = '5d5e8dcb-582f-41cc-8aa5-a635840b532a'
@@ -149,6 +153,121 @@ test('SDK attaches idempotency keys to both starts and supports adapter deletion
     requests.slice(2).map((r) => r.method + ' ' + r.url.pathname + r.url.search),
     ['DELETE /v1/runs/' + id + '?deleteLog=true', 'DELETE /v1/quota/history'],
   )
+})
+
+test('SDK conversation sends use fresh keys, keep caller keys and accept limited receipts', async (t) => {
+  const { client, requests } = await fixture(t, ({ url }) => {
+    if (url.pathname === '/v1/conversations') return { status: 201, body: { id: 'chat', revision: 1 } }
+    return { status: 202, body: { runId: id, run: { id, status: 'running' } } }
+  })
+  const chat = await client.createConversation({ persist: true })
+  assert.deepEqual(await chat.send('first'), { id, status: 'running' })
+  await chat.startMessage('second', { idempotencyKey: 'my-unique-intent' })
+  await assert.rejects(chat.send('third', { timeoutMs: -1 }), RangeError)
+  assert.equal(requests.length, 3)
+  assert(requests.every((r) => r.method === 'POST' && r.headers['idempotency-key']))
+  assert.notEqual(requests[0].headers['idempotency-key'], requests[1].headers['idempotency-key'])
+  assert.equal(requests[2].headers['idempotency-key'], 'my-unique-intent')
+  assert.deepEqual(JSON.parse(requests[1].body), { prompt: 'first', expectedRevision: 1 })
+})
+
+test('TypeScript chat handle sends sequential prompts, reopens and controls the same managed chat', async (t) => {
+  const logs = mkdtempSync(join(tmpdir(), 'steerwick-sdk-'))
+  const prompts = []
+  const runs = new Runs({
+    logs,
+    localModels: () =>
+      ollamaModels(async (path) =>
+        path === 'tags' ? { models: [{ name: 'fixture' }] } : { capabilities: ['completion', 'tools'] },
+      ),
+    connect: () => ({
+      initialize() {},
+      close() {
+        this.onClose('closed')
+      },
+      async call(method, params) {
+        if (method === 'thread/start' || method === 'thread/resume')
+          return {
+            ...params,
+            thread: { id: params.threadId ?? 'sdk-thread' },
+            sandbox: { type: 'readOnly' },
+          }
+        if (method === 'turn/start') {
+          prompts.push(params.input)
+          const turn = { id: 'turn-' + prompts.length, status: 'inProgress' }
+          if (prompts.length !== 3) {
+            this.notify('turn/completed', {
+              threadId: params.threadId,
+              turn: {
+                ...turn,
+                status: 'completed',
+                items: [{ type: 'agentMessage', id: 'answer', text: 'OK' }],
+              },
+            })
+          }
+          return { turn }
+        }
+        if (method === 'turn/steer') return { turnId: params.expectedTurnId }
+        if (method === 'turn/interrupt') {
+          this.notify('turn/completed', {
+            threadId: params.threadId,
+            turn: { id: params.turnId, status: 'interrupted', items: [] },
+          })
+          return {}
+        }
+        throw Error('Unexpected method ' + method)
+      },
+    }),
+  })
+  const access = new Access(logs)
+  const app = build({ runs, token, access })
+  t.after(async () => {
+    runs.close()
+    await app.close()
+    rmSync(logs, { recursive: true, force: true })
+  })
+  const baseUrl = await app.listen({ host: '127.0.0.1', port: 0 })
+  const credential = access.create('sdk', [
+    'conversations:read',
+    'conversations:write',
+    'conversations:delete',
+    'runs:create',
+    'runs:read',
+    'runs:cancel',
+    'runs:steer',
+    'runs:delete',
+  ])
+  const client = new SteerwickClient({ baseUrl, token: credential.token })
+  const chat = await client.createConversation({
+    persist: true,
+    provider: 'ollama',
+    historyMode: 'transcript',
+  })
+  assert.equal((await chat.update({ title: 'Book club' })).title, 'Book club')
+  const first = await chat.send('Six guests.')
+  const second = await chat.send({ prompt: 'Two more.' })
+  assert.equal(first.output, 'OK')
+  assert.equal(second.threadId, first.threadId)
+  assert.notEqual(second.turnId, first.turnId)
+  assert.equal(second.previousRunId, first.id)
+  assert.equal(chat.info.latestRunId, second.id)
+  assert.equal((await client.listConversations({ provider: 'ollama' })).conversations[0].id, chat.id)
+  const reopened = await client.getConversation(chat.id)
+  const options = { files: [new File(['Budget 48'], 'budget.txt')], idempotencyKey: 'third' }
+  const { runId } = await reopened.startMessage('Calculate.', options)
+  assert.equal((await reopened.startMessage('Calculate.', options)).runId, runId)
+  assert.equal(prompts.length, 3)
+  assert.match(JSON.stringify(prompts[2]), /Budget 48/)
+  assert.doesNotMatch(JSON.stringify(prompts[2]), /Six guests/)
+  assert.equal((await reopened.steer(runId, 'Per person.')).runId, runId)
+  await client.cancelRun(runId)
+  assert.equal((await Array.fromAsync(reopened.stream(runId))).at(-1).type, 'run.cancelled')
+  await assert.rejects(reopened.steer(runId, 'Late'), { code: 'STALE_RUN' })
+  const page = await reopened.messages({ limit: 1 })
+  assert.equal(page.messages[0].text, 'Per person.')
+  assert.equal((await reopened.messages({ older: page.olderCursor })).messages.length, 5)
+  await reopened.refresh()
+  assert.equal((await reopened.delete({ deleteLogs: true })).runsDeleted, 3)
 })
 
 test('notes example uploads selected content and gets an explicit decision before answering', async () => {

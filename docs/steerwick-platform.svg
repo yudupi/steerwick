@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="596" viewBox="0 0 960 596"
      role="img" aria-labelledby="title summary">
   <title id="title">Steerwick · Local AI Agent Platform</title>
-  <desc id="summary">Personal apps use the REST API or SDKs. Steerwick manages runs, approvals,
+  <desc id="summary">Personal apps use the REST API or SDKs. Steerwick manages conversations, runs, approvals,
     workspace access and monitoring. The Codex CLI runs the agent with OpenAI through a
     ChatGPT plan or with a local model through Ollama.</desc>
   <defs>
@@ -93,13 +93,13 @@
     <path d="m365 256 12 5v7q0 10-12 16-12-6-12-16v-7Zm-5 13 4 4 7-8"/>
     <path d="M671 271h6l4-11 7 20 4-9h6"/>
   </g>
-  <text class="heading" x="71" y="277">Run controls</text>
+  <text class="heading" x="71" y="277">Conversations and runs</text>
   <text class="heading" x="391" y="277">App permissions</text>
   <text class="heading" x="711" y="277">Monitoring</text>
   <g>
-    <text x="32" y="318">Start, steer and cancel runs</text>
-    <text x="32" y="350">Review proposed actions</text>
-    <text x="32" y="382">Attach files and resume chats</text>
+    <text x="32" y="318">Saved chats and transcripts</text>
+    <text x="32" y="350">Files and human approvals</text>
+    <text x="32" y="382">Steering and cancellation</text>
     <text x="352" y="318">Scoped access tokens</text>
     <text x="352" y="350">Per-app workspaces</text>
     <text x="352" y="382">Sandbox policies</text>

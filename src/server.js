@@ -24,6 +24,7 @@ const runs = new Runs({
   logDays,
   uploadSeconds,
   manualRequests: paths.manualRequests,
+  transcripts: paths.transcripts,
 })
 const instance = randomBytes(16).toString('hex')
 const app = build({ runs, token, instance, access })

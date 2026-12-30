@@ -59,6 +59,24 @@ assert len(client.list_runs()) == 1
 assert client.cancel_run(local["id"])["status"] == "cancelled"
 assert client.delete_quota_history()["deleted"]
 
+chat = client.create_conversation({"provider": "ollama", "persist": True, "title": "Garden"})
+assert chat.info["state"] == "empty"
+assert client.list_conversations(provider="ollama")["conversations"][0]["id"] == chat.id
+assert chat.update({"title": "Planting"})["title"] == "Planting"
+started = chat.start_message("review notes", files=files, idempotency_key="planting-turn")
+run_id = started["runId"]
+assert chat.start_message("review notes", files=files, idempotency_key="planting-turn")["runId"] == run_id
+assert chat.steer(run_id, "Only herbs")["runId"] == run_id
+assert client.cancel_run(run_id)["status"] == "cancelled"
+assert list(chat.stream(run_id))[-1]["type"] == "run.cancelled"
+assert chat.refresh()["latestRunId"] == run_id
+reopened = client.get_conversation(chat.id)
+history = reopened.messages(limit=1)
+assert history["messages"][0]["kind"] == "steer"
+assert reopened.messages(older=history["olderCursor"])["messages"][0]["kind"] == "prompt"
+assert not history["messages"][0]["contentAvailable"]
+assert reopened.delete(delete_logs=True)["runsDeleted"] == 1
+
 
 submitter = SteerwickClient(os.environ["STEERWICK_TEST_SUBMIT"], sys.argv[1], timeout=5)
 receipt = submitter.start_run({"prompt": "submit only"}, idempotency_key="receipt")

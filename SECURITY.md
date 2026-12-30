@@ -11,6 +11,15 @@ Steerwick is a single-user service for trusted software on one computer. Use a c
 - Review the entire requested action, path and command before approving. Keep manual review disabled unless needed. A timeout or cancellation cannot undo side effects.
 - Deleting adapter history leaves CLI and provider storage under their respective controls. Back up or remove old state privately as appropriate.
 
+## Saved conversations
+
+Treat `persist: true` as consent to a saved Codex thread. The CLI can retain prompts, attachments, tool activity and answers. Use an ephemeral standalone run for work that should not create a saved thread. Review provider retention separately.
+
+- **Metadata is still private.** Titles, workspace paths, model choices, timings, run identifiers and message order can be sensitive. Keep titles neutral. Anyone with the app's credential can exercise its grants. An OpenAI chat's title and settings can be available locally even when its original account is unavailable for continuation or transcript access.
+- **Transcript storage is optional.** The default `metadata` mode stores no message bodies in Steerwick's history. Recent output and events can still be available in memory. With `historyMode: "transcript"`, Steerwick also stores prompt, accepted steering and final reply text in the private SQLite database. It excludes raw attachments, tool records and approval payloads as separate fields. Text itself can quote any of these, including sensitive file contents. Protect the state directory and backups. Owner-only file permissions do not encrypt data or isolate software running as the same OS user.
+- **Limit access and retention.** Use the minimum [chat grants](docs/conversations.md#setup), protect the backend and escape untrusted text when rendering it. Set `STEERWICK_TRANSCRIPTS=0` on each server sharing state to prevent new transcript storage. This does not remove old text. To purge existing display text, change that chat's history mode to `metadata`.
+- **Delete deliberately.** Use the [conversation cleanup procedure](docs/conversations.md#retention-and-deletion) to remove an idle chat and its linked Steerwick records. Activity logs have separate controls. Temporary retry digests, Codex threads, provider data, backups, external copies and filesystem changes can remain. Never assume secure erasure. Revoking a token blocks future use but does not delete its data or reverse earlier actions.
+
 ## Dashboard access
 
 Create a dedicated app token with only `monitor:read` and/or `quota:read`. Aggregate activity deliberately spans local clients. It can reveal when other apps are active and their combined token use. Quota readings describe the current subscription. Neither grant permits starting a turn, reading its contents or responding to an approval. Keep the local browser profile and extensions trusted. The dashboard requests data from its own origin using an in-memory bearer token. It cannot prevent a browser or password manager from offering to store a pasted credential.
@@ -18,3 +27,7 @@ Create a dedicated app token with only `monitor:read` and/or `quota:read`. Aggre
 ## Reporting
 
 Use [Report a vulnerability](https://github.com/yudupi/steerwick/security/advisories/new) under **Security** to submit a private report to the maintainer. If unavailable, request a private contact from the maintainer without disclosing the issue in public. Include the affected version, Node and CLI versions, operating system, impact and a minimal reproduction using synthetic data. Never send credentials, personal prompts, private files or a copy of the state directory. Please coordinate disclosure with the maintainer.
+
+### Cleanup after revocation
+
+Record the app ID before revoking a credential. Once no work is active, the local administrator can run `npm run --silent token -- purge-conversations REVOKED_ID` against the same private state directory. This permanently removes all managed chats for that revoked ID across workspaces, including linked run records and display text. It returns a count only. It leaves standalone runs, independent logs, native Codex history and temporary retry digests alone.

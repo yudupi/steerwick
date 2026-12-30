@@ -422,3 +422,320 @@ test('saved child workspace is restored after restart and cannot widen to the ap
   assert.equal(next.sandbox, 'read-only')
   assert.equal(connections.length, 2)
 })
+
+const localChat = { provider: 'ollama', persist: true, historyMode: 'transcript' }
+for (const provider of ['openai', 'ollama']) {
+  test(
+    provider + ' managed continuation, usage and retry receipts survive restart without replay',
+    async (t) => {
+      const { start, connections } = setup(t)
+      const config = { ...localChat, provider, ...(provider === 'ollama' && { contextWindow: 32768 }) }
+      const first = start()
+      const chat = first.conversations.create('owner', config, 'create')
+      assert.equal(connections.length, 0)
+      const body = { prompt, expectedRevision: 1 }
+      const { info: a, messageId } = await first.conversations.send('owner', chat.id, body, 'send1')
+      connections.at(-1).usage(12, 4)
+      connections.at(-1).complete('first')
+      assert.equal(first.history.read(a.id, 'owner'), undefined)
+      first.close()
+      const second = start()
+      const chats = second.conversations
+      assert.equal(chats.create('owner', config, 'create').id, chat.id)
+      const retry = await chats.send('owner', chat.id, body, 'send1')
+      assert.equal(retry.info.id, a.id)
+      assert.equal(retry.messageId, messageId)
+      assert.equal(retry.info.restored, true)
+      assert.equal(retry.info.output, undefined)
+      await assert.rejects(chats.send('owner', chat.id, { prompt: 'modified' }, 'send1'), {
+        code: 'IDEMPOTENCY_CONFLICT',
+      })
+      await assert.rejects(chats.send('owner', chat.id, body), { code: 'REVISION_CONFLICT' })
+      await assert.rejects(second.create({ prompt, previousRunId: a.id }), {
+        code: 'CONVERSATION_MANAGED',
+      })
+      const { info: b } = await chats.send('owner', chat.id, { prompt: 'second' })
+      connections.at(-1).usage(21, 7)
+      connections.at(-1).complete('reply 2')
+      const { info: c } = await chats.send('owner', chat.id, { prompt: 'third' })
+      connections.at(-1).complete('reply 3')
+      assert.equal(a.threadId, b.threadId)
+      assert.equal(a.threadId, c.threadId)
+      assert.equal(new Set([a.turnId, b.turnId, c.turnId]).size, 3)
+      assert.equal(c.previousRunId, b.id)
+      assert.equal(c.ordinal, 3)
+      if (provider === 'ollama') assert.equal(c.contextWindow, 32768)
+      assert.equal(b.turnUsage.totalTokens, 12)
+      assert.equal(connections.filter((worker) => worker.calls.includes('turn/start')).length, 3)
+      assert.deepEqual(
+        (await chats.messages('owner', chat.id, {})).messages.map((m) => m.text),
+        [prompt, 'first', 'second', 'reply 2', 'third', 'reply 3'],
+      )
+      const latest = chats.get('owner', chat.id)
+      assert.equal(latest.lastCompletedRunId, c.id)
+      assert.equal(chats.delete('owner', chat.id, { expectedRevision: latest.revision }).runsDeleted, 3)
+      assert.throws(() => chats.create('owner', config, 'create'), { statusCode: 410 })
+      await assert.rejects(chats.send('owner', chat.id, body, 'send1'), { statusCode: 410 })
+    },
+  )
+}
+
+test('two servers serialize first and subsequent turns, reject foreign live controls and invalidate deleted results', async (t) => {
+  const { start, connections } = setup(t)
+  const a = start(),
+    b = start(),
+    chat = a.conversations.create('owner', localChat)
+  for (const key of ['first', 'second']) {
+    const pending = a.conversations.send('owner', chat.id, { prompt }, key)
+    await assert.rejects(b.conversations.send('owner', chat.id, { prompt }, key), {
+      code: 'SUBMISSION_PENDING',
+    })
+    await assert.rejects(b.conversations.send('owner', chat.id, { prompt }), {
+      code: 'CONVERSATION_BUSY',
+    })
+    const { info } = await pending
+    assert.throws(() => b.get(info.id), { code: 'WORKER_UNAVAILABLE' })
+    assert.throws(() => b.conversations.delete('owner', chat.id, { expectedRevision: 1 }), {
+      code: 'CONVERSATION_BUSY',
+    })
+    connections.at(-1).complete()
+    assert.equal(b.get(info.id).info.status, 'completed')
+  }
+  assert.equal(connections.length, 2)
+  const saved = b.conversations.get('owner', chat.id)
+  b.conversations.delete('owner', chat.id, { expectedRevision: saved.revision })
+  assert.equal(a.list().runs.length, 0)
+  assert.throws(() => a.get(saved.latestRunId), { statusCode: 404 })
+})
+
+test('a completion arriving before a steer acknowledgement still records prompt, steering inputs and one final reply in order', async (t) => {
+  const { start, connections } = setup(t)
+  const runs = start(),
+    chats = runs.conversations
+  const { id } = chats.create('owner', localChat)
+  const { info } = await chats.send('owner', id, { prompt })
+  const worker = connections.at(-1)
+  let pending = 0,
+    count = 0
+  worker.call = async (method, params) => {
+    assert.equal(method, 'turn/steer')
+    assert.equal(params.expectedTurnId, info.turnId)
+    assert.equal(++pending, 1)
+    await delay(1)
+    if (++count === 2) worker.complete()
+    pending--
+    return { turnId: info.turnId }
+  }
+  await Promise.all([
+    runs.get(info.id).steer({ message: 'first' }),
+    chats.steer('owner', id, { expectedRunId: info.id, message: 'second' }),
+  ])
+  assert.deepEqual(
+    (await chats.messages('owner', id, {})).messages.map((m) => m.text),
+    [prompt, 'first', 'second', 'private-answer'],
+  )
+  const next = await chats.send('owner', id, { prompt })
+  await assert.rejects(chats.steer('owner', id, { expectedRunId: info.id, message: 'late' }), {
+    code: 'STALE_RUN',
+  })
+  assert.equal(next.info.status, 'running')
+  connections.at(-1).complete()
+})
+
+test('managed refusal releases the reservation, uncertain dispatch blocks replay even after restart', async (t) => {
+  const { start, connections } = setup(t)
+  const runs = start({
+    connect: () => {
+      const worker = new Worker()
+      connections.push(worker)
+      const call = worker.call.bind(worker)
+      worker.call = (method, params) => {
+        if (method === 'turn/start') throw Error('lost response')
+        return call(method, params)
+      }
+      return worker
+    },
+  })
+  const chats = runs.conversations
+  const { id } = chats.create('owner', localChat)
+  await assert.rejects(chats.send('owner', id, { prompt, sandbox: 'workspace-write' }, 'one'), {
+    code: 'SANDBOX_DENIED',
+  })
+  assert.equal(chats.get('owner', id).state, 'empty')
+  await assert.rejects(chats.send('owner', id, { prompt }, 'one'), { code: 'START_UNCERTAIN' })
+  assert.equal(chats.get('owner', id).state, 'needs_recovery')
+  runs.close()
+  const again = start().conversations
+  for (const key of ['one', 'new'])
+    await assert.rejects(again.send('owner', id, { prompt }, key), { code: 'START_UNCERTAIN' })
+  assert.equal(connections.length, 1)
+  assert.equal((await again.messages('owner', id, {})).messages.length, 0)
+})
+
+test('interrupted chat cannot silently continue after shutdown or unrecoverable checkpoint', async (t) => {
+  const { start, connections } = setup(t)
+  const first = start()
+  const chat = first.conversations.create('owner', localChat)
+  const { info } = await first.conversations.send('owner', chat.id, { prompt })
+  first.close()
+  const runs = start(),
+    chats = runs.conversations
+  assert.equal(runs.get(info.id).info.status, 'interrupted')
+  assert.equal(chats.get('owner', chat.id).state, 'needs_recovery')
+  const { id } = chats.create('owner', localChat)
+  const fault = await chats.send('owner', id, { prompt })
+  runs.history.db.exec(
+    "CREATE TRIGGER simulated_fault BEFORE INSERT ON chat_bodies BEGIN SELECT RAISE(FAIL,'disk full'); END",
+  )
+  connections.at(-1).complete()
+  assert.equal(runs.pools.runs, 0)
+  assert.equal(fault.info.errorCode, 'CHECKPOINT_FAILED')
+  assert.equal(chats.get('owner', id).state, 'needs_recovery')
+  await assert.rejects(chats.send('owner', id, { prompt }), { code: 'START_UNCERTAIN' })
+})
+
+test('metadata history omits text, bounded transcripts expire independently and preserve latest continuation', async (t) => {
+  const { start, connections, logs } = setup(t)
+  const runs = start(),
+    chats = runs.conversations
+  const { id } = chats.create('owner', { ...localChat, historyMode: 'metadata' })
+  const { info } = await chats.send('owner', id, { prompt }, 'private-key')
+  connections.at(-1).complete()
+  assert.doesNotMatch(readFileSync(join(logs, 'runs.sqlite'), 'utf8'), /private-(prompt|answer|key)/)
+  const { revision } = chats.get('owner', id)
+  chats.update('owner', id, { expectedRevision: revision, historyMode: 'transcript' })
+  await chats.send('owner', id, { prompt: 'next' })
+  connections.at(-1).complete('€'.repeat(100000))
+  const page = await chats.messages('owner', id, {})
+  assert.equal(page.messages[0].contentAvailable, false)
+  assert.equal(page.messages[3].truncated, true)
+  assert.equal(page.messages[3].text, '€'.repeat(Math.floor((256 * 1024) / 3)))
+  runs.history.db.prepare('UPDATE managed_runs SET finished=1 WHERE id=?').run(info.id)
+  runs.prune()
+  assert.equal((await chats.messages('owner', id, {})).hasGaps, true)
+  assert.throws(() => runs.get(info.id), { statusCode: 404 })
+  const last = await chats.send('owner', id, { prompt: 'last' })
+  assert.equal(last.info.threadId, info.threadId)
+  connections.at(-1).complete()
+  runs.history.db.prepare("UPDATE conversations SET expires='2000' WHERE id=?").run(id)
+  runs.prune()
+  assert.throws(() => chats.get('owner', id), { statusCode: 404 })
+  assert.equal(runs.history.db.prepare('SELECT count(*) AS n FROM chat_bodies').get().n, 0)
+})
+
+test('revoking a credential before dispatch stops a starting turn and queued steering input', async (t) => {
+  const { start, connections } = setup(t)
+  let valid = true
+  const app = { id: 'sample', active: () => valid }
+  const runs = start(),
+    chats = runs.conversations
+  const { id } = chats.create(app, localChat)
+  const startAttempt = chats.send(app, id, { prompt })
+  valid = false
+  await assert.rejects(startAttempt, { statusCode: 401 })
+  assert.ok(!connections[0].calls.includes('turn/start'))
+  assert.equal(chats.get(app, id).state, 'empty')
+  valid = true
+  const { info } = await chats.send(app, id, { prompt })
+  const run = runs.get(info.id, app)
+  const rpc = connections.at(-1)
+  let resume
+  rpc.call = async (method) => {
+    assert.equal(method, 'turn/steer')
+    await new Promise((resolve) => {
+      resume = resolve
+    })
+    return { turnId: info.turnId }
+  }
+  const first = run.steer({ message: 'first' })
+  await delay(1)
+  const queued = run.steer({ message: 'second' })
+  valid = false
+  resume()
+  await first
+  await assert.rejects(queued, { statusCode: 401 })
+  rpc.complete()
+  assert.deepEqual(
+    (await chats.messages(app, id, {})).messages.map((m) => m.text),
+    [prompt, 'first', 'private-answer'],
+  )
+})
+
+test('cleanup CLI refuses active tokens and removes only the revoked app’s managed records', async (t) => {
+  const { start, logs } = setup(t)
+  const { Access } = await import('../src/access.js')
+  const tokens = new Access(logs)
+  const app = tokens.create('test', ['conversations:write'])
+  const runs = start(),
+    chats = runs.conversations
+  const chat = chats.create(app, localChat)
+  const other = chats.create('owner', localChat)
+  const cleanup = () =>
+    execFileSync(process.execPath, ['scripts/token.js', 'purge-conversations', app.id], {
+      env: { ...process.env, STEERWICK_STATE_DIR: logs },
+      encoding: 'utf8',
+      stdio: 'pipe',
+    })
+  assert.throws(cleanup, /revoked credential/)
+  tokens.revoke(app.id)
+  assert.deepEqual(JSON.parse(cleanup()), { conversationsDeleted: 1 })
+  assert.throws(() => chats.get(app, chat.id), { statusCode: 404 })
+  assert.equal(chats.get('owner', other.id).id, other.id)
+})
+
+test('shortening the retention period expires old idle chats despite recent renames', (t) => {
+  const { start } = setup(t)
+  const first = start()
+  const { id } = first.conversations.create('owner', localChat)
+  first.history.db
+    .prepare("UPDATE conversations SET data=json_set(data,'$.createdAt',?) WHERE id=?")
+    .run(new Date(Date.now() - 2 * 86400000).toISOString(), id)
+  first.conversations.update('owner', id, { title: 'Renamed', expectedRevision: 1 })
+  first.close()
+  const again = start({ historyDays: 1 })
+  assert.throws(() => again.conversations.get('owner', id), { statusCode: 404 })
+})
+
+test('dead worker recovery releases a pre-dispatch claim but fences any potentially executed turn', async (t) => {
+  const { logs, start, connections } = setup(t)
+  const module = new URL('../src/runs.js', import.meta.url).href
+  const [early, late] = JSON.parse(
+    execFileSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `
+    import {Runs} from ${JSON.stringify(module)}
+    import {randomUUID} from 'node:crypto'
+    const logs=process.argv[1]
+    const runs=new Runs({logs,workspace:logs})
+    const chats=runs.conversations
+    const ids=[]
+    for(const stage of ['early','late']){
+      const {id}=chats.create('owner',{provider:'ollama',persist:true})
+      const attempt=chats.tx(()=>chats.claim('owner',id,{prompt:'one'},'key'))
+      if(stage==='late') chats.begin({id:attempt.runId,threadId:randomUUID(),conversationId:id,
+        sandbox:'read-only',workspace:runs.workspace,provider:'ollama',model:'local',persist:true,
+        startedAt:new Date().toISOString(),status:'running'},null)
+      ids.push(id)
+    }
+    console.log(JSON.stringify(ids))
+  `,
+        logs,
+      ],
+      { stdio: 'pipe' },
+    ),
+  )
+  const runs = start(),
+    chats = runs.conversations
+  assert.equal(chats.get('owner', early).state, 'empty')
+  assert.equal(chats.get('owner', late).state, 'needs_recovery')
+  assert.equal(chats.get('owner', late).latestStatus, 'interrupted')
+  await assert.rejects(chats.send('owner', late, { prompt: 'one' }, 'key'), { code: 'START_UNCERTAIN' })
+  assert.equal(connections.length, 0)
+  const { info } = await chats.send('owner', early, { prompt: 'one' }, 'key')
+  connections.at(-1).complete()
+  assert.equal(connections.length, 1)
+  assert.equal(info.status, 'completed')
+})

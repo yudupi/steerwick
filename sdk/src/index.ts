@@ -27,6 +27,19 @@ export type Upload = Schema['Upload']
 export type PendingRequest = Schema['PendingRequest']
 export type Decision = Schema['Decision']
 export type Activity = Schema['Activity']
+export type Conversation = Schema['Conversation']
+export type CreateConversation = Schema['CreateConversation']
+export type UpdateConversation = Schema['UpdateConversation']
+export type SendMessage = Schema['SendMessage']
+export type Message = Schema['Message']
+export type MessageResponse = Schema['MessageResponse']
+export type SteerResponse = Schema['SteerResponse']
+export type ConversationDeletion = Schema['ConversationDeletion']
+export type Conversations = Schema['Conversations']
+export type Messages = Schema['Messages']
+export type MessageOptions = StartOptions & { files?: readonly File[]; waitSeconds?: number }
+export type StreamOptions = { after?: number; signal?: AbortSignal; maxRetries?: number }
+type HistoryQuery = NonNullable<operations['listMessages']['parameters']['query']>
 
 export class SteerwickError extends Error {
   constructor(
@@ -54,6 +67,25 @@ function startHeaders({ idempotencyKey }: StartOptions) {
   if (idempotencyKey === undefined) return undefined
   if (!idempotencyKey.trim()) throw new Error('An idempotency key cannot be empty.')
   return { 'Idempotency-Key': idempotencyKey }
+}
+
+function multipart({ prompt, ...options }: Start | SendMessage, files: readonly File[]) {
+  if (!files.length) throw new Error('Supply at least one file for multipart.')
+  const body = { prompt, options: JSON.stringify(options), files: files.map((file) => file.name) }
+  return {
+    body,
+    bodySerializer: () => {
+      const data = new FormData()
+      data.append('prompt', prompt)
+      data.append('options', body.options)
+      for (const file of files) data.append('files', file, file.name)
+      return data
+    },
+  }
+}
+
+function conversationHeaders({ idempotencyKey = crypto.randomUUID() }: StartOptions) {
+  return startHeaders({ idempotencyKey })
 }
 
 function unpack<T>(result: { data?: T; error?: unknown; response: Response }): T {
@@ -152,6 +184,66 @@ export class SteerwickClient {
   async deleteUpload(id: string) {
     return unpack(await this.api.DELETE('/v1/uploads/{id}', { params: { path: { id } } }))
   }
+  async createConversation(body: CreateConversation, options: StartOptions = {}) {
+    const info = unpack(
+      await this.api.POST('/v1/conversations', {
+        body,
+        headers: conversationHeaders(options),
+      }),
+    )
+    return new ConversationHandle(this, info)
+  }
+  async listConversations(
+    query: operations['listConversations']['parameters']['query'] = {},
+  ): Promise<Conversations> {
+    return unpack(await this.api.GET('/v1/conversations', { params: { query } }))
+  }
+  async getConversation(id: string) {
+    const info = unpack(await this.api.GET('/v1/conversations/{id}', { params: { path: { id } } }))
+    return new ConversationHandle(this, info)
+  }
+  async updateConversation(id: string, body: UpdateConversation): Promise<Conversation> {
+    return unpack(await this.api.PATCH('/v1/conversations/{id}', { params: { path: { id } }, body }))
+  }
+  async deleteConversation(
+    id: string,
+    query: operations['deleteConversation']['parameters']['query'],
+  ): Promise<ConversationDeletion> {
+    return unpack(await this.api.DELETE('/v1/conversations/{id}', { params: { path: { id }, query } }))
+  }
+  async startMessage(
+    id: string,
+    body: SendMessage,
+    options: MessageOptions = {},
+  ): Promise<MessageResponse> {
+    return unpack(
+      await this.api.POST('/v1/conversations/{id}/messages', {
+        ...(options.files ? multipart(body, options.files) : { body }),
+        params: { path: { id }, query: { waitSeconds: options.waitSeconds } },
+        headers: conversationHeaders(options),
+      }),
+    )
+  }
+  async listMessages(id: string, query: HistoryQuery = {}): Promise<Messages> {
+    return unpack(
+      await this.api.GET('/v1/conversations/{id}/messages', { params: { path: { id }, query } }),
+    )
+  }
+  async steerConversation(
+    id: string,
+    expectedRunId: string,
+    message: string | Steering,
+  ): Promise<SteerResponse> {
+    return unpack(
+      await this.api.POST('/v1/conversations/{id}/steer', {
+        params: { path: { id } },
+        body: { ...(typeof message === 'string' ? { message } : message), expectedRunId },
+      }),
+    )
+  }
+  streamConversation(id: string, runId: string, options: StreamOptions = {}): AsyncGenerator<Activity> {
+    return this.watchRun(runId, options, id)
+  }
   async listRuns() {
     return unpack(await this.api.GET('/v1/runs')).runs
   }
@@ -171,28 +263,16 @@ export class SteerwickClient {
   }
   /** Submit files directly without creating reusable upload IDs. */
   async startRunWithFiles(
-    { prompt, ...options }: Start,
+    body: Start,
     files: readonly File[],
     query: operations['startRun']['parameters']['query'] = {},
     request: StartOptions = {},
   ): Promise<RunResponse> {
-    const body = {
-      prompt,
-      options: JSON.stringify(options),
-      files: files.map((file) => file.name),
-    }
     return unpack(
       await this.api.POST('/v1/runs', {
-        body,
+        ...multipart(body, files),
         params: { query },
         headers: startHeaders(request),
-        bodySerializer: () => {
-          const data = new FormData()
-          data.append('prompt', prompt)
-          data.append('options', body.options)
-          for (const file of files) data.append('files', file, file.name)
-          return data
-        },
       }),
     )
   }
@@ -244,13 +324,13 @@ export class SteerwickClient {
     )
   }
   /** Resume after a transient disconnect. Only the event GET is retried. */
-  async *streamEvents(
+  streamEvents(id: string, options: StreamOptions = {}): AsyncGenerator<Activity> {
+    return this.watchRun(id, options)
+  }
+  private async *watchRun(
     id: string,
-    {
-      after = 0,
-      signal,
-      maxRetries = 3,
-    }: { after?: number; signal?: AbortSignal; maxRetries?: number } = {},
+    { after = 0, signal, maxRetries = 3 }: StreamOptions,
+    conversationId?: string,
   ): AsyncGenerator<Activity> {
     if (!Number.isInteger(maxRetries) || maxRetries < 0 || maxRetries > 10)
       throw new RangeError('maxRetries must be an integer from 0 to 10.')
@@ -260,11 +340,17 @@ export class SteerwickClient {
       let delay = Math.min(2000, 200 * 2 ** attempt)
       try {
         const stream = unpack(
-          await this.api.GET('/v1/runs/{id}/stream', {
-            params: { path: { id }, query: { after: cursor } },
-            parseAs: 'stream',
-            signal,
-          }),
+          conversationId !== undefined
+            ? await this.api.GET('/v1/conversations/{id}/stream', {
+                params: { path: { id: conversationId }, query: { runId: id, after: cursor } },
+                parseAs: 'stream',
+                signal,
+              })
+            : await this.api.GET('/v1/runs/{id}/stream', {
+                params: { path: { id }, query: { after: cursor } },
+                parseAs: 'stream',
+                signal,
+              }),
         )
         for await (const event of parseEvents<Activity>(stream)) {
           if (!Number.isSafeInteger(event.seq) || event.runId !== id)
@@ -317,6 +403,92 @@ export class SteerwickClient {
     const result = await this.getRun(id, signal)
     if (!result.finishedAt) throw new Error('Event stream closed before the run finished.')
     return result
+  }
+}
+
+/** A stable chat ID and the last observed settings and revision for optimistic writes. */
+export class ConversationHandle {
+  readonly id: string
+  private snapshot: Conversation
+  constructor(
+    private readonly client: SteerwickClient,
+    info: Conversation,
+  ) {
+    this.snapshot = info
+    this.id = info.id
+  }
+  get info(): Readonly<Conversation> {
+    return this.snapshot
+  }
+  async refresh(): Promise<Readonly<Conversation>> {
+    const current = await this.client.getConversation(this.id)
+    if (current.info.revision >= this.snapshot.revision) this.snapshot = current.info
+    return this.info
+  }
+  async update(changes: Omit<UpdateConversation, 'expectedRevision'>): Promise<Readonly<Conversation>> {
+    this.snapshot = await this.client.updateConversation(this.id, {
+      ...changes,
+      expectedRevision: this.snapshot.revision,
+    })
+    return this.info
+  }
+  delete({ deleteLogs = false }: { deleteLogs?: boolean } = {}): Promise<ConversationDeletion> {
+    return this.client.deleteConversation(this.id, {
+      expectedRevision: this.snapshot.revision,
+      deleteLogs,
+    })
+  }
+  startMessage(input: string | SendMessage, options: MessageOptions = {}): Promise<MessageResponse> {
+    const body = typeof input === 'string' ? { prompt: input } : input
+    return this.client.startMessage(
+      this.id,
+      {
+        ...body,
+        expectedRevision: body.expectedRevision ?? this.snapshot.revision,
+      },
+      options,
+    )
+  }
+  /** A wait deadline leaves work active. For manual control use startMessage and keep its runId. */
+  async send(
+    input: string | SendMessage,
+    options: Omit<MessageOptions, 'waitSeconds'> & { timeoutMs?: number } = {},
+  ): Promise<RunResponse> {
+    const { timeoutMs = 3600000, ...request } = options
+    if (!Number.isInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2147483647)
+      throw new RangeError('Use a positive integer timeoutMs up to 2147483647.')
+    const { run, runId } = await this.startMessage(input, request)
+    if (!('threadId' in run)) return run
+    let result = run
+    if (!run.finishedAt && !run.pendingRequests) {
+      const signal = AbortSignal.timeout(timeoutMs)
+      try {
+        result = await this.client.wait(runId, signal)
+      } catch (error) {
+        if (!signal.aborted) throw error
+        result = await this.client.getRun(runId)
+      }
+    }
+    if (result.finishedAt) {
+      const current = await this.client.getConversation(this.id).catch((error) => {
+        // A submitter may read this run but lack conversation discovery.
+        if (error instanceof SteerwickError && error.code === 'INSUFFICIENT_SCOPE') return null
+        throw error
+      })
+      if (!current) return result
+      if (current.info.latestRunId === runId && current.info.revision > this.snapshot.revision)
+        this.snapshot = current.info
+    }
+    return result
+  }
+  steer(expectedRunId: string, message: string | Steering): Promise<SteerResponse> {
+    return this.client.steerConversation(this.id, expectedRunId, message)
+  }
+  stream(runId: string, options: StreamOptions = {}): AsyncGenerator<Activity> {
+    return this.client.streamConversation(this.id, runId, options)
+  }
+  messages(query: HistoryQuery = {}): Promise<Messages> {
+    return this.client.listMessages(this.id, query)
   }
 }
 

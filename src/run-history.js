@@ -7,9 +7,14 @@ const day = 86400000
 const activityFile = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.jsonl$/
 
 // Never persist prompts, answers, tool payloads, approval details or upstream errors.
-function metadata(run) {
+export function metadata(run) {
   const fields = [
     'id',
+    'conversationId',
+    'previousRunId',
+    'ordinal',
+    'actualModel',
+    'contextWindow',
     'threadId',
     'workspace',
     'sandbox',
@@ -41,6 +46,7 @@ export class RunHistory {
     closeSync(openSync(path, 'a', 0o600))
     this.db = new DatabaseSync(path)
     this.db.exec(`
+      PRAGMA busy_timeout=5000;
       PRAGMA secure_delete=ON;
       CREATE TABLE IF NOT EXISTS saved_runs (
         id TEXT PRIMARY KEY, client TEXT NOT NULL, workspace TEXT NOT NULL,
@@ -157,10 +163,22 @@ export class RunHistory {
     }
   }
 
+  deleteLog(id) {
+    const name = id + '.jsonl'
+    if (typeof id !== 'string' || !activityFile.test(name)) throw new Problem(400, 'Invalid run ID.')
+    try {
+      rmSync(join(this.logs, name))
+      return true
+    } catch (e) {
+      if (e.code !== 'ENOENT') throw e
+      return false
+    }
+  }
+
   delete(id, client, deleteLog) {
     const name = id + '.jsonl'
     if (typeof id !== 'string' || !activityFile.test(name)) throw new Problem(400, 'Invalid run ID.')
-    if (deleteLog) rmSync(join(this.logs, name), { force: true })
+    if (deleteLog) this.deleteLog(id)
     this.db
       .prepare('DELETE FROM saved_runs WHERE id=? AND client=? AND workspace=? AND pid IS NULL')
       .run(id, client, this.workspace)

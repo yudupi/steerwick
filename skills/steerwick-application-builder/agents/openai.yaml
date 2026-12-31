@@ -1,0 +1,4 @@
+interface:
+  display_name: "Steerwick Application Builder"
+  short_description: "Build local apps with Steerwick SDKs and REST"
+  default_prompt: "Use $steerwick-application-builder to build a local application that connects to Steerwick with a scoped token."

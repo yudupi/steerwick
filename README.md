@@ -14,6 +14,8 @@ Choose **OpenAI** through the official Codex CLI and your eligible ChatGPT plan,
 
 **[Build a chat with the Conversations API](docs/conversations.md)** on OpenAI or Ollama. Save one conversation ID, steer an answer as it streams and reopen the chat after a restart. Steerwick resumes the Codex thread for each follow-up. You can also opt in to saving the text your users see.
 
+**[Try Steerwick Chat](https://github.com/yudupi/steerwick-chat)**, the local reference app built with the Python SDK and REST API. Explore the [examples](examples/README.md) or use the [Steerwick application builder skill](skills/steerwick-application-builder/SKILL.md) to start your own project.
+
 [Quickstart](#quickstart) · [Developer guide](docs/developer-guide.md) · [Architecture](docs/architecture.md) · [First app](docs/first-app.md) · [API reference](#api) · [Python](python/README.md) · [TypeScript](sdk/README.md) · [Dashboard](#local-monitoring-dashboard)
 
 ![Personal apps connect through the Steerwick API and SDKs to manage conversations, runs, approvals, permissions and monitoring. Codex connects to OpenAI or local Ollama models.](docs/steerwick-platform.svg)

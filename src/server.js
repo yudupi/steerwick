@@ -27,7 +27,7 @@ const runs = new Runs({
   transcripts: paths.transcripts,
 })
 const instance = randomBytes(16).toString('hex')
-const app = build({ runs, token, instance, access })
+const app = build({ runs, token, instance, access, corsOrigins: process.env.STEERWICK_CORS_ORIGINS })
 const url = await app.listen({ host: '127.0.0.1', port })
 const pidFile = join(stateDir, port + '.json')
 const temp = pidFile + '.' + instance

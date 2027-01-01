@@ -651,6 +651,7 @@ Saved records include the physical workspace and sandbox mode. The [configuratio
 | Server setting | Default | Effect |
 | --- | --- | --- |
 | `PORT` | 8787 | HTTP port on IPv4 loopback |
+| `STEERWICK_CORS_ORIGINS` | Unset | Same-origin by default. Use a comma-separated list of exact browser origins or `*` for every origin. Protected routes require a scoped bearer token. |
 | `STEERWICK_SANDBOX` | `read-only` | Maximum mode, either `read-only` or `workspace-write` |
 | `STEERWICK_WORKSPACE_ROOTS` | Unset | Extra allowed absolute directory trees separated by `:` on macOS |
 | `STEERWICK_MANUAL_REQUESTS` | Off | Set to `1` to permit opt-in review |
@@ -684,7 +685,7 @@ Choose `provider: "ollama"` explicitly for local inference. New runs default to 
 - OpenAI runs use the existing [Codex ChatGPT login](https://developers.openai.com/codex/auth/). Steerwick never reads or serves the CLI credential file. Codex handles authentication and refresh. No OpenAI API key or separate Platform billing setup is needed.
 - The OpenAI process filters inherited OpenAI and Codex API-key variables, requests the built-in OpenAI provider, checks the account type and refuses API-key sessions. It requires a positive `ordinaryUsageAllowed` from Codex before starting or steering. If the CLI lacks this field, update the CLI. There is no API-key fallback.
 - OpenAI runs consume the same [plan allowance](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan) as your other Codex work. The check is a snapshot. It cannot enforce a spending cap on an active turn or across concurrent clients. Check account-level credit, auto-recharge and overage settings if you want to prevent spending beyond included usage. The server does not change these settings.
-- Keep the owner token private. Clients sharing a credential can see each other’s runs. Any credential with run creation rights can invoke tools with the configured Codex permissions. The server listens only on IPv4 loopback, checks Host and Origin, and rejects cross-origin browser requests. Connect through your application backend. Do not publish the port, embed the token in frontend code or accept prompts from untrusted users.
+- Keep the owner token private. Clients sharing a credential can see each other’s runs. Any credential with run creation rights can invoke tools with the configured Codex permissions. The server listens only on IPv4 loopback, checks Host and Origin, and rejects cross-origin browser requests by default. See [browser access](docs/developer-guide.md#browser-access) for opt-in CORS. Connect through your application backend. Do not publish the port, embed the token in frontend code or accept prompts from untrusted users.
 
 ## Personal use and OpenAI guidance
 

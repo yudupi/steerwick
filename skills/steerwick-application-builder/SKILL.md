@@ -7,6 +7,10 @@ description: Build, extend or troubleshoot single-user local applications that u
 
 Start from the requested workflow in the user's existing project. Choose the smallest surface that supports it. These instructions target Steerwick v1.10.0. Prefer the installed version's `openapi.json` and matching SDK types if they differ. Keep the application separate from Steerwick internals.
 
+## Build an application
+
+For any app that performs AI tasks, read [the app contract](references/app-contract.md) before planning the interface. Include token setup, Connect & sync, a provider selector and a live model selector before enabling AI actions. Use the attached running OpenAPI document and SDK declarations when available. For Chat, choose a compatible preview runtime from the same guide.
+
 ## Choose a contract
 
 | User action | Integration |

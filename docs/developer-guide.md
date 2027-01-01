@@ -82,6 +82,7 @@ These are environment variables. Set them in your shell or launcher. A one-comma
 | `STEERWICK_STATE_DIR` | `~/.steerwick/state` | Owner-only storage for tokens, logs, PID markers and databases. Use the same setting in token and service commands. Changing it selects a different credential store. |
 | `STEERWICK_WORKSPACE` | `~/.steerwick/workspace` | Primary workspace for the owner and apps without a pinned folder. Steerwick creates the default. A custom directory must exist. |
 | `STEERWICK_WORKSPACE_ROOTS` | Unset | Additional existing absolute directory trees separated by `:` on macOS. The primary directory stays allowed. |
+| `STEERWICK_CORS_ORIGINS` | Unset | Same-origin by default. Use a comma-separated list of exact browser origins or `*` for every origin. Protected routes require a scoped bearer token. |
 | `STEERWICK_SANDBOX` | `read-only` | Server limit and owner default. The other supported value is `workspace-write`. |
 | `STEERWICK_MANUAL_REQUESTS` | Off | `1` enables review for runs that request `interaction: "manual"`. Other runs stay non-interactive. |
 | `STEERWICK_MAX_RUN_SECONDS` | `3600` | Execution limit and default in seconds, 1–86400. Each run may request a shorter deadline. |
@@ -93,6 +94,24 @@ These are environment variables. Set them in your shell or launcher. A one-comma
 | `CODEX_HOME` | CLI default, usually `~/.codex` | Optional CLI-managed configuration and credentials directory. Keep it outside all workspace roots. |
 
 For a custom port, use `PORT=8790 npm run up` and `PORT=8790 npm run down`. Client URLs then start with `http://127.0.0.1:8790`. Keep the listener private. Do not expose it via tunnels or shared proxies.
+
+## Browser access
+
+A page at `http://localhost:8000` and an API at `http://127.0.0.1:8787` have different origins. For a trusted local development page, start Steerwick with the exact origins you use. Stop an existing service first and keep your usual workspace, sandbox and approval variables when restarting.
+
+```sh
+STEERWICK_CORS_ORIGINS='http://localhost:8000,http://127.0.0.1:8000' npm run up
+```
+
+To allow **any origin**, including unrelated websites, use the following setting.
+
+```sh
+STEERWICK_CORS_ORIGINS='*' npm run up
+```
+
+Unset the variable and restart to restore same-origin access. This option covers `/health`, `/openapi.json` and `/v1/*` including streams. Swagger UI and Dashboard remain same-origin. The server still binds to IPv4 loopback and verifies Host. Cross-origin protected operations require an explicit scoped app bearer token and reject the owner token. Use `credentials: 'omit'`. The server handles OPTIONS preflight for GET, POST, PATCH and DELETE and allows Authorization, Content-Type, Idempotency-Key and Last-Event-ID. Browser local-network permissions may also apply.
+
+Any allowed site can read public discovery responses and can use a token it obtains. Keep tokens out of generated HTML, JavaScript bundles, URLs and storage. Prefer a trusted application backend with narrow session-protected routes. Steerwick Chat's managed previews need no CORS setting.
 
 ## Create and manage tokens
 

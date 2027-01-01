@@ -154,7 +154,7 @@ async function fixture(t, overrides = {}) {
     },
   })
   const access = new Access(logs)
-  const options = { runs, token: 'local-test-token', access }
+  const options = { runs, token: 'local-test-token', access, corsOrigins: overrides.corsOrigins }
   const app = build(options)
   const baseUrl = await app.listen({ host: '127.0.0.1', port: 0 })
   t.after(async () => {
@@ -2068,4 +2068,45 @@ test('changed OpenAI login blocks managed message and run content but permits lo
   await call('POST', chat + '/messages', 403, { prompt: 'continue' })
   await call('DELETE', chat + '?expectedRevision=' + revision, 200)
   await assert.rejects(client.getRun(runId), { status: 404 })
+})
+
+test('opt-in browser CORS permits preflights and scoped API requests only', async (t) => {
+  const origin = 'http://localhost:8000'
+  for (const corsOrigins of ['*', origin]) {
+    const { baseUrl, access } = await fixture(t, { corsOrigins })
+    const expected = corsOrigins
+    const url = baseUrl + '/v1/access'
+    const headers = {
+      origin,
+      'access-control-request-method': 'POST',
+      'access-control-request-headers': 'Authorization, Content-Type, Idempotency-Key',
+    }
+    const pre = await fetch(baseUrl + '/v1/runs', { method: 'OPTIONS', headers })
+    assert.equal(pre.status, 204)
+    assert.equal(pre.headers.get('access-control-allow-origin'), expected)
+    assert.equal(pre.headers.get('access-control-allow-credentials'), null)
+    assert.equal(
+      (
+        await fetch(url, {
+          method: 'OPTIONS',
+          headers: { ...headers, 'access-control-request-headers': 'x-secret' },
+        })
+      ).status,
+      403,
+    )
+    assert.equal((await fetch(url, { headers: { origin } })).status, 401)
+    assert.equal(
+      (await fetch(url, { headers: { origin, authorization: 'Bearer local-test-token' } })).status,
+      403,
+    )
+    const app = access.create('browser', ['discovery:read'])
+    const res = await fetch(url, { headers: { origin, authorization: 'Bearer ' + app.token } })
+    assert.equal(res.status, 200)
+    assert.equal(res.headers.get('access-control-allow-origin'), expected)
+    assert.equal((await fetch(baseUrl + '/dashboard', { headers: { origin } })).status, 403)
+    assert.equal(
+      (await fetch(baseUrl + '/openapi.json', { headers: { origin: 'https://other.invalid' } })).status,
+      corsOrigins === '*' ? 200 : 403,
+    )
+  }
 })

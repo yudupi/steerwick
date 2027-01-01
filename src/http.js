@@ -79,6 +79,7 @@ function openStream(reply, cleanup) {
   if (active && !active()) throw new Problem(401, 'Client token revoked.')
   reply.hijack()
   res.writeHead(200, {
+    ...reply.getHeaders(),
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-store',
     'X-Accel-Buffering': 'no',
@@ -142,7 +143,19 @@ function runResponse(principal, info) {
   return { id, provider, status, startedAt, finishedAt }
 }
 
-export function build({ runs, token, instance, access }) {
+export function build({ runs, token, instance, access, corsOrigins = '' }) {
+  const origins = corsOrigins
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+  const wildcard = origins.includes('*')
+  if (wildcard && origins.length > 1) throw Error('Use * alone for STEERWICK_CORS_ORIGINS.')
+  for (const origin of origins) {
+    if (origin === '*') continue
+    const url = new URL(origin)
+    if (!['http:', 'https:'].includes(url.protocol) || url.origin !== origin)
+      throw Error('Expected exact HTTP(S) origins without paths in STEERWICK_CORS_ORIGINS.')
+  }
   const app = Fastify({
     // Close idle replacement sockets left by clients cancelling a long-lived stream.
     forceCloseConnections: true,
@@ -170,6 +183,7 @@ export function build({ runs, token, instance, access }) {
   app.after(() => {
     checkRate = app.rateLimit()
   })
+  if (origins.length) app.options('/*', async (_, reply) => reply.code(403).send())
   const starts = new Starts(runs)
   const chats = runs.conversations
   const expected = Buffer.from('Bearer ' + token)
@@ -183,17 +197,48 @@ export function build({ runs, token, instance, access }) {
       )
     const host = req.headers.host
     const port = req.socket.localPort
-    if (
-      !['127.0.0.1:' + port, 'localhost:' + port].includes(host) ||
-      (req.headers.origin && req.headers.origin !== 'http://' + host)
-    )
-      throw new Problem(403, 'Only local, same-origin access is allowed.')
+    if (!['127.0.0.1:' + port, 'localhost:' + port].includes(host))
+      throw new Problem(403, 'Only local access is allowed.')
+    const origin = req.headers.origin
+    const crossOrigin = origin && origin !== 'http://' + host
+    if (crossOrigin) {
+      const path = req.url.split('?')[0]
+      if (
+        !(path.startsWith('/v1/') || path === '/health' || path === '/openapi.json') ||
+        !(wildcard || origins.includes(origin))
+      )
+        throw new Problem(403, 'Browser origin not allowed.')
+      reply
+        .header('Vary', 'Origin')
+        .header('Access-Control-Allow-Origin', wildcard ? '*' : origin)
+        .header('Access-Control-Expose-Headers', 'Retry-After, WWW-Authenticate')
+      if (req.method === 'OPTIONS') {
+        const methods = ['GET', 'POST', 'PATCH', 'DELETE']
+        const headers = ['authorization', 'content-type', 'idempotency-key', 'last-event-id', 'accept']
+        const requested = (req.headers['access-control-request-headers'] || '')
+          .toLowerCase()
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+        if (
+          !methods.includes(req.headers['access-control-request-method']) ||
+          requested.some((h) => !headers.includes(h))
+        )
+          throw new Problem(403, 'Unsupported CORS preflight.')
+        return reply
+          .code(204)
+          .header('Access-Control-Allow-Methods', methods.join(', '))
+          .header('Access-Control-Allow-Headers', headers.join(', '))
+          .send()
+      }
+    }
     const { protected: required, scope } = req.routeOptions.config
     if (required) {
       await checkRate(req, reply)
       const header = req.headers.authorization ?? ''
       const supplied = Buffer.from(header)
       if (expected.length === supplied.length && timingSafeEqual(expected, supplied)) {
+        if (crossOrigin) throw new Problem(403, 'Use a scoped app token for cross-origin requests.')
         req.principal = 'owner'
         return
       }

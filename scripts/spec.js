@@ -46,7 +46,11 @@ const inputs = {
     description:
       'Upload IDs, UTF-8 text, or base64 files with extensions. Combined 8 MiB, 256,000 text characters. Image detail is optional.',
   },
-  skills: { ...names, description: 'Exact enabled skill names from GET /v1/skills.' },
+  skills: {
+    ...names,
+    description:
+      'Omit at turn start for native selection if GET /v1/capabilities features.autoSkills is true. Supply exact enabled names from GET /v1/skills to limit external skill reads to those bundles, or [] for no extra reads. Steering cannot expand filesystem access.',
+  },
   mentions: { ...names, description: 'Installed app and plugin IDs from GET /v1/integrations.' },
 }
 const interaction = one('none', 'manual')
@@ -224,6 +228,11 @@ const schemas = {
     }),
     features: object({
       streaming: bool,
+      autoSkills: {
+        ...bool,
+        description:
+          'When skills is omitted, eligible installed bundles are readable for native Codex selection.',
+      },
       steering: bool,
       uploads: bool,
       quota: bool,
@@ -1066,6 +1075,15 @@ endpoint('post', '/v1/runs', 'startRun', 'Start a new Codex turn', 'RunResponse'
           required: ['cases'],
           additionalProperties: false,
         },
+      },
+    },
+    automaticSkills: {
+      summary: 'Let Codex choose a skill',
+      description:
+        'Enable STEERWICK_AUTO_SKILLS=1 at server startup. Omit skills to allow native selection. The model may choose no skill.',
+      value: {
+        prompt:
+          'Plan a local app that uses Steerwick to translate text. Explain how to connect and select a model.',
       },
     },
     skill: {

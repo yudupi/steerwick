@@ -859,6 +859,8 @@ export interface components {
             };
             features: {
                 streaming: boolean;
+                /** @description When skills is omitted, eligible installed bundles are readable for native Codex selection. */
+                autoSkills: boolean;
                 steering: boolean;
                 uploads: boolean;
                 quota: boolean;
@@ -956,7 +958,7 @@ export interface components {
                 /** @enum {string} */
                 detail?: "auto" | "low" | "high" | "original";
             })[];
-            /** @description Exact enabled skill names from GET /v1/skills. */
+            /** @description Omit at turn start for native selection if GET /v1/capabilities features.autoSkills is true. Supply exact enabled names from GET /v1/skills to limit external skill reads to those bundles, or [] for no extra reads. Steering cannot expand filesystem access. */
             skills?: string[];
             /** @description Installed app and plugin IDs from GET /v1/integrations. */
             mentions?: string[];
@@ -1021,7 +1023,7 @@ export interface components {
                 /** @enum {string} */
                 detail?: "auto" | "low" | "high" | "original";
             })[];
-            /** @description Exact enabled skill names from GET /v1/skills. */
+            /** @description Omit at turn start for native selection if GET /v1/capabilities features.autoSkills is true. Supply exact enabled names from GET /v1/skills to limit external skill reads to those bundles, or [] for no extra reads. Steering cannot expand filesystem access. */
             skills?: string[];
             /** @description Installed app and plugin IDs from GET /v1/integrations. */
             mentions?: string[];
@@ -1252,7 +1254,7 @@ export interface components {
                 /** @enum {string} */
                 detail?: "auto" | "low" | "high" | "original";
             })[];
-            /** @description Exact enabled skill names from GET /v1/skills. */
+            /** @description Omit at turn start for native selection if GET /v1/capabilities features.autoSkills is true. Supply exact enabled names from GET /v1/skills to limit external skill reads to those bundles, or [] for no extra reads. Steering cannot expand filesystem access. */
             skills?: string[];
             /** @description Installed app and plugin IDs from GET /v1/integrations. */
             mentions?: string[];
@@ -1313,7 +1315,7 @@ export interface components {
                 /** @enum {string} */
                 detail?: "auto" | "low" | "high" | "original";
             })[];
-            /** @description Exact enabled skill names from GET /v1/skills. */
+            /** @description Omit at turn start for native selection if GET /v1/capabilities features.autoSkills is true. Supply exact enabled names from GET /v1/skills to limit external skill reads to those bundles, or [] for no extra reads. Steering cannot expand filesystem access. */
             skills?: string[];
             /** @description Installed app and plugin IDs from GET /v1/integrations. */
             mentions?: string[];

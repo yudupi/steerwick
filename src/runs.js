@@ -471,6 +471,7 @@ export class Runs {
     logs,
     stateDir = logs,
     manualRequests = false,
+    autoSkills = false,
     transcripts = true,
     connect = (cwd, provider, model, mode) =>
       new Codex(cwd, provider, model, {
@@ -489,7 +490,7 @@ export class Runs {
   }) {
     workspace = realpathSync.native(workspace)
     this.workspaceRoots = workspaceRoots ?? [workspace]
-    Object.assign(this, { workspace, sandbox, logs, connect, manualRequests, localModels })
+    Object.assign(this, { workspace, sandbox, logs, connect, manualRequests, autoSkills, localModels })
     mkdirSync(logs, { recursive: true, mode: 0o700 })
     for (const [value, name, min, max] of [
       [maxRunSeconds, 'maxRunSeconds', 1, 86400],
@@ -720,21 +721,30 @@ export class Runs {
             modalities,
           }
           const input = await prepare(rpc, workspace, context.uploads, modalities, body)
+          // Permission candidates never become explicit skill items in the prompt.
+          const resources =
+            this.autoSkills && body.skills === undefined
+              ? (await skills(rpc, workspace)).map(({ path }) => ({ type: 'implicitSkill', path }))
+              : input.filter((item) => item.type === 'skill')
           const persist = !!prior || body.persist === true
           const config = {}
           if (body.webSearch) config.web_search = body.webSearch
           if (body.verbosity) config.model_verbosity = body.verbosity
           checkWorkspace(workspace, policy.roots)
-          const t = await rpc.call(prior ? 'thread/resume' : 'thread/start', {
-            model: choice.model,
-            modelProvider: expectedProvider,
-            cwd: workspace,
-            sandbox,
-            approvalPolicy,
-            ...(manual ? { approvalsReviewer: 'user' } : {}),
-            config,
-            ...(prior ? { threadId: prior.threadId, excludeTurns: true } : { ephemeral: !persist }),
-          })
+          const t = await rpc.call(
+            prior ? 'thread/resume' : 'thread/start',
+            {
+              model: choice.model,
+              modelProvider: expectedProvider,
+              cwd: workspace,
+              sandbox,
+              approvalPolicy,
+              ...(manual ? { approvalsReviewer: 'user' } : {}),
+              config,
+              ...(prior ? { threadId: prior.threadId, excludeTurns: true } : { ephemeral: !persist }),
+            },
+            resources,
+          )
           if (!t.thread?.id || (prior && t.thread.id !== prior.threadId)) {
             if (attempt && prior) attempt.bindingMismatch = true
             throw new Problem(502, 'Unexpected resumed thread.')

@@ -85,6 +85,7 @@ These are environment variables. Set them in your shell or launcher. A one-comma
 | `STEERWICK_CORS_ORIGINS` | Unset | Same-origin by default. Use a comma-separated list of exact browser origins or `*` for every origin. Protected routes require a scoped bearer token. |
 | `STEERWICK_SANDBOX` | `read-only` | Server limit and owner default. The other supported value is `workspace-write`. |
 | `STEERWICK_MANUAL_REQUESTS` | Off | `1` enables review for runs that request `interaction: "manual"`. Other runs stay non-interactive. |
+| `STEERWICK_AUTO_SKILLS` | Off | `1` enables [automatic skill selection](#automatic-skill-selection) for every app when a turn omits `skills`. |
 | `STEERWICK_MAX_RUN_SECONDS` | `3600` | Execution limit and default in seconds, 1–86400. Each run may request a shorter deadline. |
 | `STEERWICK_UPLOAD_SECONDS` | `900` | In-memory reusable upload lifetime, 1–86400 seconds. |
 | `STEERWICK_HISTORY_DAYS` | `30` | Retention of saved runs, chat messages and idle conversations, 1–3650 days. [Retention details](conversations.md#retention-and-deletion). |
@@ -246,6 +247,7 @@ Compare this with the researcher token. Its `workspaceRoots` contains only its r
 | Setting | `read-only` | `workspace-write` |
 | --- | --- | --- |
 | Read ordinary workspace files | Yes | Yes |
+| Read installed skill bundles allowed for the turn | Yes, read-only | Yes, read-only |
 | Create, change or delete ordinary workspace files | No | Yes, subject to OS and CLI restrictions |
 | Select an unrelated directory in the request | No | No |
 | Direct network access by sandboxed commands | Disabled | Disabled |
@@ -357,6 +359,65 @@ Generate one UUID per intentional button press and reuse it only for retries of 
 2. Discover skills and integrations for the credential's default workspace using `GET /v1/skills` and `GET /v1/integrations`. A run resolves requested skills and mentions in its selected directory. Ollama disables connected app mentions and web search.
 3. For an active turn, use `POST /v1/runs/{id}/steer` with `{"message":"Focus on the next deadline."}`. For a follow-up, use the appropriate continuation route below.
 4. A failed network request can still have started work. Use [retry keys and deadlines](../README.md#reliable-starts-and-time-limits) and inspect recent runs after a restart.
+
+### Automatic skill selection
+
+To let Codex choose from installed skills, review the enabled bundles and start Steerwick with `STEERWICK_AUTO_SKILLS=1 npm run up`. Preserve your usual environment settings. If the server is already running, wait for active turns to finish and use `npm run down` first. Check `GET /v1/capabilities` for `features.autoSkills`. A missing flag on an older server means this option is unavailable.
+
+In Chat, leave **Skills** empty and describe the task. The equivalent request to `POST /v1/runs` or `POST /v1/conversations/{id}/messages` can be as simple as
+
+```json
+{
+  "prompt": "Plan a local app that uses Steerwick to translate text. Explain how to connect and select a model."
+}
+```
+
+The same rules apply to Python and TypeScript, including multipart requests. Omit the key entirely when you want automatic selection.
+
+| Input at turn start | External skill directories readable by sandboxed commands |
+| --- | --- |
+| Omitted, automatic mode off (default) | None added |
+| Omitted, automatic mode on | All eligible installed bundles in the run workspace's enabled catalog |
+| `"skills": ["steerwick-application-builder"]` | Only the named bundle, also supplied as a native Codex skill input |
+| `"skills": []` | None added, even in automatic mode |
+
+Codex decides whether to use a skill. Steerwick does not prepend skill bodies, run a separate model to classify the prompt or start scripts on its own. [Codex CLI 0.176.0 and later](https://learn.chatgpt.com/docs/build-skills) normally presents names and paths to the model. A large catalog can be truncated. Choose descriptive names or select a skill explicitly when it is essential. Different models may make different choices.
+
+**Security trade-off.** The sandbox is set before the model chooses. With automatic mode on, every app that starts a turn without `skills` can read every eligible external bundle for that turn. Keep credentials outside bundles. Disabled skills, unsupported paths and bundles with invalid or redirected policy files receive no automatic grant. To require explicit selection of a bundle, set the following in its `agents/openai.yaml` file.
+
+```yaml
+policy:
+  allow_implicit_invocation: false
+```
+
+The setting controls additional filesystem reads. It does not hide files already in the workspace, disable native skill discovery or erase prior thread content. Codex retains its provider-specific tool restrictions. Steering cannot change the active sandbox. Each new turn checks the catalog again.
+
+### Skill files and agent instructions
+
+For explicit selection in Steerwick Chat, use **Skills** before sending the message. For example, choose `steerwick-application-builder` and ask the agent to check the app contract. In a client, look up exact enabled names with `GET /v1/skills`. A run checks them again in the selected workspace. Send this body to `POST /v1/runs` or pass it to Python `client.start_run(body)` or TypeScript `client.startRun(body)`.
+
+```json
+{
+  "provider": "ollama",
+  "model": "gemma4:12b",
+  "sandbox": "read-only",
+  "skills": ["steerwick-application-builder"],
+  "prompt": "Read references/app-contract.md in the selected skill and summarize the connection steps."
+}
+```
+
+Choose an installed model or use `"provider": "openai"` and omit `model`. For a managed chat, send just `prompt` and `skills` to `POST /v1/conversations/{id}/messages`. The chat already has a provider and workspace. Send the skill again on a follow-up that needs its files. A steer can supply instructions during a run, but cannot expand its filesystem permissions. Previously read content may remain in the Codex thread.
+
+| Resource | How the run uses it |
+| --- | --- |
+| Installed skill | An explicit selection gives sandboxed commands read access to the directory containing `SKILL.md`, including `references/`, `scripts/`, `assets/` and `agents/openai.yaml`. Scripts still run under the existing sandbox limits. |
+| Project skill | A skill inside the selected workspace uses the workspace's existing permissions. |
+| Agent instructions | Codex loads applicable global and project [AGENTS.md instructions](https://developers.openai.com/codex/guides/agents-md/) during setup. Put project guidance in the workspace's `AGENTS.md`. Selecting a skill gives no general access to Codex configuration or custom agent definitions. |
+| Callable apps and plugins | Use **Apps** or pass `mentions` with IDs from `GET /v1/integrations`. Sign-in, provider support and tool permissions still apply. Ollama disables connected app mentions and web search. Local GGUF runs also disable plugins. |
+
+For external files, Steerwick accepts individual bundles directly under `$CODEX_HOME/skills/`, `$CODEX_HOME/skills/.system/`, `~/.agents/skills/` and `$CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>/skills/`. The default Codex home is `~/.codex`. Keep secrets out of these bundles. Any app allowed to start a turn can request an enabled skill by name. Only select trusted skills.
+
+If you see `SKILL_PATH_DENIED`, check that the bundle contains a regular, unlinked `SKILL.md` at a supported physical location. For a skill discovered in a parent project outside the chosen folder, install a copy of the complete bundle under `~/.codex/skills/<name>/` or in the workspace's `.agents/skills/<name>/`. Avoid duplicate enabled names. Keep the workspace narrow. There is no need to grant your home directory, enable writes or allow network access.
 
 ### Choose how to continue a chat
 

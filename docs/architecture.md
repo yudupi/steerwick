@@ -180,6 +180,8 @@ The owner selects a primary workspace, additional allowed trees and a maximum mo
 
 For a run, Steerwick resolves the requested directory against the credential’s root, checks the physical path and selects the permitted mode. It starts a dedicated Codex process there and verifies the named permission profile, working directory, single runtime root, sandbox type and network setting before starting the turn. The process retains those settings for steering. A saved thread can resume only in the same folder with equal or narrower access.
 
+For each turn, the worker resolves explicit skill names through Codex `skills/list` in that directory. In [automatic mode](developer-guide.md#automatic-skill-selection), omitting `skills` uses the enabled catalog and filters external bundles by path and invocation policy. Steerwick adds read-only rules for the resulting directories and sends the profile with `thread/start` or `thread/resume`. The workspace remains the only runtime root. Only explicit selections become native skill inputs to `turn/start`. Codex handles implicit selection during its agent loop. A follow-up computes a new profile. A steer keeps the current one.
+
 A token's API operations are separate from file permissions. An explicit human approval can authorize broader actions. See the [two-app configuration](developer-guide.md#configure-two-applications).
 
 ## Where data goes

@@ -426,6 +426,10 @@ The endpoint normally returns HTTP 202 right after acceptance. Optional `waitSec
 
 ### Select skills and tools
 
+**Let Codex choose.** Start the server with `STEERWICK_AUTO_SKILLS=1` and send an ordinary prompt in Chat, REST or either SDK. Leave **Skills** empty in Chat or omit the `skills` field. Codex can choose a relevant skill during the turn. This [optional mode](docs/developer-guide.md#automatic-skill-selection) gives each such run read access to all eligible installed bundles. Review those bundles before enabling it.
+
+**Choose explicitly.** Use **Skills** in Chat or pass exact names in `skills` on each turn that needs them. Both sandbox modes grant read-only access to those [installed bundles](docs/developer-guide.md#skill-files-and-agent-instructions), including references, scripts and agent metadata. This is the default way to grant external skill access. Use `"skills": []` to skip extra reads for a turn.
+
 Use **GET /v1/skills** for enabled skill names in the app’s default workspace. Use **GET /v1/integrations** for enabled plugin and callable app IDs. The server resolves names using the selected run workspace’s CLI catalog and passes native skill or mention items. Access still depends on sign-in, permissions and the tools available to Codex. A mention can lead to external tool activity. Choose only trusted skills and integrations.
 
 ```json

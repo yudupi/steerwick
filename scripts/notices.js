@@ -23,7 +23,8 @@ function inventory(client) {
   for (const [path, pkg] of Object.entries(packages)) {
     if (!path.startsWith('node_modules/') || pkg.dev || pkg.link || (client && !sdk.has(path))) continue
     assert.ok(
-      ['MIT', 'ISC', 'BSD-3-Clause', 'Apache-2.0'].includes(pkg.license),
+      ['MIT', 'ISC', 'BSD-3-Clause', 'Apache-2.0'].includes(pkg.license) ||
+        (path === 'node_modules/argparse' && pkg.license === 'PSF-2.0'),
       'Review license for ' + path,
     )
     const name = path.split('node_modules/').at(-1)
@@ -40,8 +41,10 @@ function inventory(client) {
       pkg.license +
       ' |\n'
   }
-  if (!client)
+  if (!client) {
+    text += '\n## argparse\n\n' + read('node_modules/argparse/LICENSE').trim() + '\n'
     text += '\n## Swagger UI notice\n\n' + read('node_modules/swagger-ui-dist/NOTICE').trim() + '\n'
+  }
   for (const path of sdk)
     text += '\n## ' + path.slice(13) + '\n\n' + read(path + '/LICENSE').trim() + '\n'
   return text

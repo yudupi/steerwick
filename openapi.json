@@ -1188,6 +1188,13 @@
                     }
                   }
                 },
+                "automaticSkills": {
+                  "summary": "Let Codex choose a skill",
+                  "description": "Enable STEERWICK_AUTO_SKILLS=1 at server startup. Omit skills to allow native selection. The model may choose no skill.",
+                  "value": {
+                    "prompt": "Plan a local app that uses Steerwick to translate text. Explain how to connect and select a model."
+                  }
+                },
                 "skill": {
                   "summary": "Use an enabled skill",
                   "description": "Replace the skill name with an enabled name from GET /v1/skills.",
@@ -3264,6 +3271,10 @@
               "streaming": {
                 "type": "boolean"
               },
+              "autoSkills": {
+                "type": "boolean",
+                "description": "When skills is omitted, eligible installed bundles are readable for native Codex selection."
+              },
               "steering": {
                 "type": "boolean"
               },
@@ -3288,6 +3299,7 @@
             },
             "required": [
               "streaming",
+              "autoSkills",
               "steering",
               "uploads",
               "quota",
@@ -3653,7 +3665,7 @@
             },
             "uniqueItems": true,
             "maxItems": 16,
-            "description": "Exact enabled skill names from GET /v1/skills."
+            "description": "Omit at turn start for native selection if GET /v1/capabilities features.autoSkills is true. Supply exact enabled names from GET /v1/skills to limit external skill reads to those bundles, or [] for no extra reads. Steering cannot expand filesystem access."
           },
           "mentions": {
             "type": "array",
@@ -3868,7 +3880,7 @@
             },
             "uniqueItems": true,
             "maxItems": 16,
-            "description": "Exact enabled skill names from GET /v1/skills."
+            "description": "Omit at turn start for native selection if GET /v1/capabilities features.autoSkills is true. Supply exact enabled names from GET /v1/skills to limit external skill reads to those bundles, or [] for no extra reads. Steering cannot expand filesystem access."
           },
           "mentions": {
             "type": "array",
@@ -4708,7 +4720,7 @@
             },
             "uniqueItems": true,
             "maxItems": 16,
-            "description": "Exact enabled skill names from GET /v1/skills."
+            "description": "Omit at turn start for native selection if GET /v1/capabilities features.autoSkills is true. Supply exact enabled names from GET /v1/skills to limit external skill reads to those bundles, or [] for no extra reads. Steering cannot expand filesystem access."
           },
           "mentions": {
             "type": "array",
@@ -4923,7 +4935,7 @@
             },
             "uniqueItems": true,
             "maxItems": 16,
-            "description": "Exact enabled skill names from GET /v1/skills."
+            "description": "Omit at turn start for native selection if GET /v1/capabilities features.autoSkills is true. Supply exact enabled names from GET /v1/skills to limit external skill reads to those bundles, or [] for no extra reads. Steering cannot expand filesystem access."
           },
           "mentions": {
             "type": "array",

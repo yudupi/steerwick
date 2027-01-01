@@ -202,6 +202,7 @@ class CapabilitiesProviders(TypedDict):
 
 class CapabilitiesFeatures(TypedDict):
     streaming: bool
+    autoSkills: bool
     steering: bool
     uploads: bool
     quota: bool

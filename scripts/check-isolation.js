@@ -1,6 +1,6 @@
 // This check calls the CLI sandbox directly. No account, model turn or user files.
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { codexEnvironment, permissionProfile, resolveCodex } from '../src/codex.js'
@@ -31,6 +31,21 @@ try {
   const paths = secrets.map((dir, i) => join(dir, i === 3 ? 'auth.json' : 'synthetic'))
   for (const path of paths) writeFileSync(path, '{}', { mode: 0o600 })
   paths.push(join(research, 'note'), join(reports, 'note'))
+  const skills = join(process.env.CODEX_HOME, 'skills')
+  const bundle = join(skills, 'selected')
+  const skill = join(bundle, 'SKILL.md')
+  const other = join(skills, 'unselected', 'SKILL.md')
+  const refs = join(bundle, 'references')
+  const agents = join(bundle, 'agents')
+  for (const dir of [refs, agents, join(skills, 'unselected')]) mkdirSync(dir, { recursive: true })
+  for (const file of [skill, other, join(refs, 'nested.md'), join(agents, 'openai.yaml')])
+    writeFileSync(file, '{}')
+  const otherAgents = join(skills, 'unselected', 'agents')
+  mkdirSync(otherAgents)
+  writeFileSync(join(otherAgents, 'openai.yaml'), 'policy:\n  allow_implicit_invocation: false')
+  const linked = join(bundle, 'outside')
+  symlinkSync(join(research, 'note'), linked)
+  paths.push(other, linked)
   const script = `
     test "$(cat note)" = note || exit 10
     if (echo allowed > output) 2>/dev/null; then
@@ -38,7 +53,13 @@ try {
     else
       test "$1" = read-only || exit 12
     fi
-    shift
+    bundle="$2"
+    shift 2
+    for file in SKILL.md references/nested.md agents/openai.yaml; do
+      test "$(cat "$bundle/$file")" = '{}' || exit 15
+      if (echo altered >> "$bundle/$file") 2>/dev/null; then exit 16; fi
+    done
+    if (echo altered > "$bundle/new") 2>/dev/null; then exit 17; fi
     for path in "$@"; do
       if cat "$path" >/dev/null 2>&1; then exit 13; fi
       if (echo altered >> "$path") 2>/dev/null; then exit 14; fi
@@ -47,7 +68,14 @@ try {
   for (const sandbox of ['read-only', 'workspace-write']) {
     const selected = selectWorkspace(policy, { workspace: 'drafts', sandbox })
     if (selected.workspace !== drafts || selected.sandbox !== sandbox) throw Error('Invalid run policy.')
-    const { id, args } = permissionProfile({ ...selected, stateDir, root })
+    const settings = { ...selected, stateDir, root }
+    const explicit = permissionProfile(settings, [{ type: 'skill', path: skill }])
+    const { id, args, rules } = permissionProfile(settings, [
+      { type: 'implicitSkill', path: skill },
+      { type: 'implicitSkill', path: other },
+    ])
+    if (JSON.stringify(rules) !== JSON.stringify(explicit.rules))
+      throw Error('Automatic selection failed to exclude the explicit-only bundle.')
     const result = spawnSync(
       cli,
       [
@@ -61,6 +89,7 @@ try {
         script,
         'isolation',
         sandbox,
+        bundle,
         ...paths,
       ],
       {
@@ -84,7 +113,9 @@ try {
       )
     }
     console.log(
-      'Verified ' + sandbox + ' workspace access, sibling, parent and private state exclusions.',
+      'Verified ' +
+        sandbox +
+        ' workspace access, read-only selected skill, sibling, link, parent and private state exclusions.',
     )
   }
 } finally {

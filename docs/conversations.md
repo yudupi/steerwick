@@ -196,7 +196,7 @@ For a live test, submit a longer design request with `waitSeconds=0`. Immediatel
 
 - The chat route returns the accepted steering message ID and the same run ID. The direct route keeps its normal run response. Either route records the accepted user steer in chat history. Acceptance confirms delivery, not whether the model followed the instruction.
 - If the turn finished first, a stale steer cannot jump to the next run. On **409 STALE_RUN**, refresh the chat and let the user decide whether to send a new prompt. Never automatically retry a steer, cancel or approval. At most four steering inputs can be pending on one run. On `429 STEER_CAPACITY_EXCEEDED`, keep the draft until earlier inputs settle. On `STEER_UNCERTAIN`, review the actual outcome before deciding what to do.
-- A steer may add attachments, skills or supported mentions. It cannot switch the model, extend the deadline, change permissions or answer an approval.
+- A steer may add attachments, skills or supported mentions. It cannot switch the model, extend the deadline, change permissions or answer an approval. Select skills when starting each turn, or omit `skills` with [automatic selection](developer-guide.md#automatic-skill-selection) enabled. Use `"skills": []` to skip external skill grants on a particular turn.
 
 ### Review a request
 

@@ -24,6 +24,7 @@ const runs = new Runs({
   logDays,
   uploadSeconds,
   manualRequests: paths.manualRequests,
+  autoSkills: paths.autoSkills,
   transcripts: paths.transcripts,
 })
 const instance = randomBytes(16).toString('hex')

@@ -60,6 +60,7 @@ const files = [
     'run-history',
     'runs',
     'server',
+    'skill-access',
     'workspaces',
   ].map((name) => 'src/' + name + '.js'),
   ...[

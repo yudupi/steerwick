@@ -47,7 +47,8 @@ class FakeCodex {
   complete(status = 'completed') {
     this.event('turn/completed', { turn: { id: 'turn', status, items: [] } })
   }
-  async call(method, params) {
+  async call(method, params, selected) {
+    if (method === 'thread/start' || method === 'thread/resume') this.selected = selected
     this.calls.push({ method, params })
     switch (method) {
       case 'account/read':
@@ -141,6 +142,7 @@ async function fixture(t, overrides = {}) {
   const runs = new Runs({
     quotaIntervalMs: overrides.quotaIntervalMs,
     manualRequests: overrides.manualRequests ?? false,
+    autoSkills: overrides.autoSkills ?? false,
     transcripts: overrides.transcripts,
     workspace: overrides.workspace ?? process.cwd(),
     workspaceRoots: overrides.workspaceRoots,
@@ -326,6 +328,28 @@ test('picker vs full catalog, modality, tier and untrusted path validation', asy
   assert.ok(!connections.flatMap((r) => r.calls).some((c) => c.method === 'turn/start'))
 })
 
+test('automatic skills use enabled catalog paths without adding skill items or changing the prompt', async (t) => {
+  const { client, connections } = await fixture(t, { early: true, autoSkills: true, localModels })
+  assert.equal((await client.getCapabilities()).features.autoSkills, true)
+  for (const provider of ['openai', 'ollama']) {
+    const prompt = 'Route this parcel'
+    await client.startRun({ prompt, provider })
+    const rpc = connections.at(-1)
+    assert.deepEqual(rpc.selected, [{ type: 'implicitSkill', path: '/fixture/skill.md' }])
+    assert.deepEqual(rpc.calls.find((c) => c.method === 'skills/list').params.cwds, [rpc.cwd])
+    assert.deepEqual(rpc.calls.find((c) => c.method === 'turn/start').params.input, [
+      { type: 'text', text: prompt, text_elements: [] },
+    ])
+    await client.startRun({ prompt, provider, skills: [] })
+    assert.deepEqual(connections.at(-1).selected, [])
+    assert.ok(!connections.at(-1).calls.some((c) => c.method === 'skills/list'))
+    await client.startRun({ prompt, provider, skills: ['demo'] })
+    assert.deepEqual(connections.at(-1).selected, [
+      { type: 'skill', name: 'demo', path: '/fixture/skill.md' },
+    ])
+  }
+})
+
 test('native skills, app mentions, upload lifecycle and rich steering', async (t) => {
   const { client, connections, logs } = await fixture(t)
   assert.equal((await client.listSkills())[0].path, undefined)
@@ -352,6 +376,7 @@ test('native skills, app mentions, upload lifecycle and rich steering', async (t
     ['text', 'skill', 'mention', 'mention', 'text'],
   )
   assert.equal(start.input[1].path, '/fixture/skill.md')
+  assert.deepEqual(rpc.selected, [start.input[1]])
   assert.equal(start.input[2].path, 'app://demo-app')
   assert.match(start.input.at(-1).text, /SECRET_TEXT/)
   assert.deepEqual(rpc.calls.find((c) => c.method === 'thread/start').params.config, {
@@ -1670,6 +1695,7 @@ for (const provider of ['openai', 'ollama'])
       const worker = connections.at(-1)
       assert.equal(first.workspace, drafts)
       assert.equal(first.sandbox, 'workspace-write')
+      assert.deepEqual(worker.selected, [{ type: 'skill', name: 'demo', path: '/fixture/skill.md' }])
       assert.equal(worker.cwd, drafts)
       assert.equal(worker.mode, 'workspace-write')
       assert.equal(worker.calls.find((c) => c.method === 'thread/start').params.cwd, drafts)
@@ -1693,6 +1719,7 @@ for (const provider of ['openai', 'ollama'])
         code: 'WORKSPACE_CONFLICT',
       })
       const next = await app.startRun({ prompt, previousRunId: first.id, sandbox: 'read-only' })
+      assert.deepEqual(connections.at(-1).selected, [])
       assert.equal(next.workspace, drafts)
       assert.equal(next.sandbox, 'read-only')
       assert.equal(connections.at(-1).mode, 'read-only')
@@ -1819,7 +1846,11 @@ test('conversation grants are cumulative and sender-only retries cannot disclose
 })
 
 test('conversation JSON and multipart share strict validation and content-aware retry keys', async (t) => {
-  const { baseUrl, access, connections } = await fixture(t, { localModels, early: true })
+  const { baseUrl, access, connections } = await fixture(t, {
+    localModels,
+    early: true,
+    autoSkills: true,
+  })
   const { token } = access.create('chat', scopes)
   const call = chatHttp(baseUrl, token)
   for (const invalid of [
@@ -1859,6 +1890,7 @@ test('conversation JSON and multipart share strict validation and content-aware 
   assert.equal(result.run.contextWindow, 8192)
   const input = connections[0].calls.find((c) => c.method === 'turn/start').params.input
   assert.equal(input[1].type, 'skill')
+  assert.deepEqual(connections[0].selected, [input[1]])
   assert.match(input[2].text, /secret upload/)
   assert.match(input[3].text, /other upload/)
   assert.equal((await call('POST', send, 200, parts(options), 'upload')).runId, result.runId)
@@ -1866,6 +1898,11 @@ test('conversation JSON and multipart share strict validation and content-aware 
   assert.equal(connections.length, 1)
   const next = await call('POST', send, 200, { prompt: 'Follow up' })
   assert.equal(next.run.contextWindow, 32768)
+  assert.deepEqual(connections.at(-1).selected, [{ type: 'implicitSkill', path: '/fixture/skill.md' }])
+  await call('POST', send, 200, { prompt: 'Skip external skills', skills: [] })
+  assert.deepEqual(connections.at(-1).selected, [])
+  await call('POST', send, 200, { prompt: 'Use the skill again', skills: ['demo'] })
+  assert.deepEqual(connections.at(-1).selected, [input[1]])
   const page = await call('GET', chat + '/messages', 200)
   assert.doesNotMatch(JSON.stringify(page), /secret upload|other upload|attachment\.md/)
 })

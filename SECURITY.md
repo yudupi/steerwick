@@ -4,6 +4,7 @@ Steerwick is a single-user service for trusted software on one computer. Use a c
 
 ## Before a real run
 
+- Treat enabled [skill bundles](docs/developer-guide.md#skill-files-and-agent-instructions) as readable by apps that can start turns. A selected installed bundle is readable in full, including nested files. With `STEERWICK_AUTO_SKILLS=1`, omitting `skills` makes all eligible installed bundles readable before the model decides which ones to use. Leave this off if you require explicit selection. Keep credentials and private data outside bundles. Files read into model context can remain in a saved thread.
 - Review [workspace and sandbox settings](docs/developer-guide.md#choose-a-workspace-and-sandbox-for-a-run). Keep private service state separate from the workspace and use a dedicated workspace with only the files required.
 - Run `npm run check:isolation` in an ordinary macOS Terminal. A successful handshake alone does not verify operating system sandbox enforcement.
 - Use one app token per client. Default credentials created with `npm run --silent token create NAME` can only read quota. Keep secrets out of browser bundles, prompts, workspaces, logs and repositories. Revoke a lost token, check active runs and review possible tool activity.

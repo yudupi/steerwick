@@ -18,6 +18,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { Access } from '../src/access.js'
+import { skillDirectories } from '../src/skill-access.js'
 import {
   codexEnvironment,
   Codex,
@@ -79,6 +80,8 @@ test('state cannot overlap workspace, use symlinked token or accept world-readab
 
 test('state options enforce limits and isolated defaults', () => {
   const p = resolvePaths({})
+  assert.equal(p.autoSkills, false)
+  assert.equal(resolvePaths({ STEERWICK_AUTO_SKILLS: '1' }).autoSkills, true)
   assert.notEqual(p.stateDir, p.workspace)
   assert.notEqual(p.workspace, p.root)
   assert.equal(p.logDays, 0)
@@ -327,4 +330,129 @@ test('pre-existing app credentials still validate with their original digest and
   writeFileSync(file, JSON.stringify(record))
   assert.deepEqual(access.authenticate(original), { id, scopes: ['runs:create'] })
   assert.equal(access.authenticate(token), null)
+})
+
+test('selected Codex bundles are read-only per thread, never workspace roots', async (t) => {
+  const paths = fixture(t)
+  const codexHome = join(paths.root, 'codex')
+  const original = process.env.CODEX_HOME
+  process.env.CODEX_HOME = codexHome
+  t.after(() => {
+    if (original === undefined) delete process.env.CODEX_HOME
+    else process.env.CODEX_HOME = original
+  })
+  const bundle = (dir) => {
+    mkdirSync(dir, { recursive: true })
+    const path = join(dir, 'SKILL.md')
+    writeFileSync(path, 'description')
+    return { type: 'skill', path }
+  }
+  const user = join(codexHome, 'skills', 'example')
+  const system = join(codexHome, 'skills', '.system', 'example')
+  const plugin = join(codexHome, 'plugins', 'cache', 'example', 'plugin', '1.0', 'skills', 'example')
+  const selected = [user, system, plugin].map(bundle)
+  const personal = join(paths.root, '.agents', 'skills', 'personal')
+  const item = bundle(personal)
+  assert.deepEqual(
+    skillDirectories([item, item], {
+      home: paths.root,
+      codexHome,
+      workspace: paths.workspace,
+      privatePaths: [paths.stateDir],
+    }),
+    [personal],
+  )
+  const local = bundle(join(paths.workspace, '.agents', 'skills', 'local'))
+  const other = bundle(join(codexHome, 'skills', 'other'))
+  const implicit = (item) => ({ type: 'implicitSkill', path: item.path })
+  const metadata = join(codexHome, 'skills', 'other', 'agents')
+  mkdirSync(metadata)
+  const yaml = join(metadata, 'openai.yaml')
+  for (const content of [
+    'policy:\n  allow_implicit_invocation: false',
+    'policy: {allow_implicit_invocation: false}',
+    'policy: [',
+    'policy: {allow_implicit_invocation: "false"}',
+    'x'.repeat(65537),
+  ]) {
+    writeFileSync(yaml, content)
+    const automatic = permissionProfile(paths, [implicit(selected[0]), implicit(other)])
+    assert.deepEqual(automatic.rules, permissionProfile(paths, [selected[0]]).rules)
+  }
+  writeFileSync(yaml, 'policy: {allow_implicit_invocation: true}')
+  assert.deepEqual(
+    permissionProfile(paths, [implicit(other)]).rules,
+    permissionProfile(paths, [other]).rules,
+  )
+  unlinkSync(yaml)
+  symlinkSync(selected[0].path, yaml)
+  assert.deepEqual(permissionProfile(paths, [implicit(other)]).rules, permissionProfile(paths).rules)
+  for (const sandbox of ['read-only', 'workspace-write']) {
+    const settings = { ...paths, sandbox }
+    const profile = permissionProfile(settings)
+    const transport = {
+      profile,
+      paths: settings,
+      request: async (_, params) => {
+        assert.deepEqual(params.runtimeWorkspaceRoots, [paths.workspace])
+        assert.equal(params.config.web_search, 'disabled')
+        assert.notEqual(params.permissions, profile.id)
+        const rules = params.config.permissions[params.permissions]
+        assert.deepEqual(rules.network, { enabled: false })
+        assert.deepEqual(rules.filesystem, {
+          ...profile.rules.filesystem,
+          [user]: 'read',
+          [system]: 'read',
+          [plugin]: 'read',
+        })
+        return {
+          activePermissionProfile: { id: params.permissions },
+          cwd: paths.workspace,
+          runtimeWorkspaceRoots: [paths.workspace],
+          sandbox: { networkAccess: false },
+        }
+      },
+    }
+    for (const method of ['thread/start', 'thread/resume'])
+      await Codex.prototype.call.call(transport, method, { config: { web_search: 'disabled' } }, [
+        ...selected,
+        local,
+      ])
+    assert.equal(profile.rules.filesystem[user], undefined)
+    assert.deepEqual(
+      permissionProfile(settings, [
+        { ...other, type: 'mention' },
+        { type: 'text', text: '$example' },
+      ]).rules,
+      profile.rules,
+    )
+  }
+
+  const outside = bundle(join(paths.root, 'untrusted'))
+  const pattern = bundle(join(codexHome, 'skills', 'glob*'))
+  const link = join(codexHome, 'skills', 'redirect')
+  symlinkSync(join(paths.root, 'untrusted'), link)
+  const localLink = join(paths.workspace, 'redirect')
+  symlinkSync(join(paths.root, 'untrusted'), localLink)
+  for (const path of [
+    outside.path,
+    pattern.path,
+    join(link, 'SKILL.md'),
+    join(localLink, 'SKILL.md'),
+    join(codexHome, 'auth.json'),
+    join(codexHome, 'skills', 'SKILL.md'),
+    join(user, 'missing', 'SKILL.md'),
+    user + '/../other/SKILL.md',
+  ]) {
+    assert.throws(() => permissionProfile(paths, [{ type: 'skill', path }]), {
+      code: 'SKILL_PATH_DENIED',
+    })
+    assert.deepEqual(
+      permissionProfile(paths, [implicit({ path })]).rules,
+      permissionProfile(paths).rules,
+    )
+  }
+  assert.throws(() => permissionProfile({ ...paths, stateDir: join(user, 'private') }, selected), {
+    code: 'SKILL_PATH_DENIED',
+  })
 })

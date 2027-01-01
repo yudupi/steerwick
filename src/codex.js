@@ -7,6 +7,7 @@ import { createInterface } from 'node:readline'
 
 import { Problem } from './problem.js'
 import { localLaunch } from './ollama.js'
+import { skillDirectories } from './skill-access.js'
 export { Problem }
 
 // Explicit process allowlist. Do not pass arbitrary API keys, npm credentials,
@@ -41,22 +42,32 @@ export function codexEnvironment(env) {
 }
 
 // A unique profile avoids merging a similarly named user profile. Keep the
-// filesystem limited to platform essentials and the single runtime workspace.
-export function permissionProfile({ workspace, stateDir, root, sandbox }) {
+// single runtime workspace separate from read-only skill resources.
+export function permissionProfile({ workspace, stateDir, root, sandbox }, input = []) {
   const id = 'steerwick_' + randomBytes(10).toString('hex')
   const codexHome = resolve(process.env.CODEX_HOME ?? join(homedir(), '.codex'))
   const paths = [stateDir, join(root, '.local'), join(root, 'logs'), join(codexHome, 'auth.json')]
-  const deny = paths.map((path) => JSON.stringify(path) + '="deny"').join(',')
-  const access = sandbox === 'workspace-write' ? 'write' : 'read'
+  const reads = skillDirectories(input, { workspace, privatePaths: paths, codexHome })
+  const filesystem = {
+    ':minimal': 'read',
+    ':workspace_roots': sandbox === 'workspace-write' ? 'write' : 'read',
+    ...Object.fromEntries(reads.map((path) => [path, 'read'])),
+    ...Object.fromEntries(paths.map((path) => [path, 'deny'])),
+  }
+  // The launch profile and the per-thread override must enforce the same
+  // restrictions. The latter can additionally read selected skill resources.
+  const rules = { filesystem, network: { enabled: false } }
+  const entries = Object.entries(filesystem).map(
+    ([key, value]) => JSON.stringify(key) + '=' + JSON.stringify(value),
+  )
   const profile =
-    'permissions.' +
-    id +
-    '={filesystem={":minimal"="read",":workspace_roots"="' +
-    access +
-    '",' +
-    deny +
-    '},network={enabled=false}}'
-  return { id, workspace, args: ['-c', profile, '-c', 'default_permissions=' + JSON.stringify(id)] }
+    'permissions.' + id + '={filesystem={' + entries.join(',') + '},network={enabled=false}}'
+  return {
+    id,
+    workspace,
+    rules,
+    args: ['-c', profile, '-c', 'default_permissions=' + JSON.stringify(id)],
+  }
 }
 
 // npm scripts prepend local node_modules/.bin directories to PATH. Select
@@ -102,6 +113,7 @@ export class Codex {
   onClose = () => {}
   onRequest = (_, reply) => reply()
   constructor(workspace, provider = 'openai', model, paths) {
+    this.paths = paths
     if (paths) this.profile = permissionProfile(paths)
     this.provider = provider
     this.cliPath = resolveCodex()
@@ -168,11 +180,18 @@ export class Codex {
       else task.resolve(msg.result)
     })
   }
-  async call(method, params = {}) {
+  async call(method, params = {}, resources = []) {
     if (!this.profile || !['thread/start', 'thread/resume'].includes(method))
       return this.request(method, params)
-    const { id, workspace } = this.profile
     const { sandbox, ...options } = params
+    // Discovery needs the initialized CLI. Give the thread a fresh profile
+    // after resolution and verify that Codex actually selected it.
+    let profile = this.profile
+    if (resources.length) {
+      profile = permissionProfile(this.paths, resources)
+      options.config = { ...options.config, permissions: { [profile.id]: profile.rules } }
+    }
+    const { id, workspace } = profile
     const result = await this.request(method, {
       ...options,
       permissions: id,

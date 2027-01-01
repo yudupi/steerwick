@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Give sandboxed commands read-only access to explicitly selected [installed skill bundles](docs/developer-guide.md#skill-files-and-agent-instructions) for the current run. Each follow-up resolves its own selection.
+- Enable native [automatic skill selection](docs/developer-guide.md#automatic-skill-selection) with `STEERWICK_AUTO_SKILLS=1`. Omit `skills` to use it or pass an empty list to skip additional file access.
+
 ## 1.10.0 · Managed conversations
 
 - Added [Conversations](docs/conversations.md) for OpenAI and Ollama. Create a named chat, send follow-ups by stable ID, steer the current turn, stream one linked run and reopen history. The [existing Runs API](docs/multi-turn.md) still supports ephemeral tasks and caller-managed continuation.

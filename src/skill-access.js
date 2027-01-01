@@ -96,3 +96,60 @@ export function skillDirectories(input, { workspace, privatePaths, codexHome, ho
   }
   return [...reads]
 }
+
+// Codex 0.180 reports structured read actions, not skill invocation events.
+// Keep the catalog in memory for this turn only. Never mine command strings,
+// assistant messages, tool output or reasoning for skill names.
+export function observeSkills(resources, workspace) {
+  const bundles = new Map()
+  const explicit = new Set()
+  const seen = new Set()
+  for (const { type, name, path } of resources) {
+    if (typeof path !== 'string' || !isAbsolute(path) || basename(path) !== 'SKILL.md') continue
+    if (typeof name !== 'string' || !/^[\w][\w.:-]{0,179}$/.test(name)) continue
+    bundles.set(dirname(path), name)
+    if (type === 'skill') explicit.add(name)
+  }
+  return {
+    requested(input, message = '') {
+      for (const item of input) if (item.type === 'skill') explicit.add(item.name)
+      for (const [, name] of message.matchAll(/\$([\w.:-]+)/g)) explicit.add(name.replace(/[.:]+$/, ''))
+    },
+    reads(item) {
+      const found = []
+      if (
+        item.type !== 'commandExecution' ||
+        item.source === 'userShell' ||
+        item.status !== 'completed' ||
+        item.exitCode !== 0 ||
+        !Array.isArray(item.commandActions)
+      )
+        return found
+      for (const action of item.commandActions) {
+        if (action?.type !== 'read' || typeof action.path !== 'string' || !action.path) continue
+        const path = action.path.startsWith('~/') ? join(homedir(), action.path.slice(2)) : action.path
+        const file = resolve(item.cwd || workspace, path)
+        for (let dir = dirname(file); dir !== dirname(dir); dir = dirname(dir)) {
+          const name = bundles.get(dir)
+          if (!name) continue
+          const resource = relative(dir, file)
+          const instructions = resource === 'SKILL.md'
+          if (
+            !instructions &&
+            !['references', 'scripts', 'agents', 'assets'].includes(resource.split(sep)[0])
+          )
+            break
+          if (seen.has(name)) break
+          seen.add(name)
+          found.push({
+            name,
+            source: explicit.has(name) ? 'explicit' : 'automatic',
+            kind: instructions ? 'instructions' : 'resource',
+          })
+          break
+        }
+      }
+      return found
+    },
+  }
+}

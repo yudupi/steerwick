@@ -372,6 +372,12 @@ const schemas = {
     ['prompt'],
   ),
   Steering: object({ message: prompt, ...inputs }, ['message']),
+  SkillRead: object({
+    name,
+    source: one('automatic', 'explicit'),
+    kind: one('instructions', 'resource'),
+    at: time,
+  }),
   Run: object(
     {
       id: { ...str, format: 'uuid' },
@@ -386,6 +392,11 @@ const schemas = {
       turnId: str,
       interaction,
       pendingRequests: num,
+      skillReads: {
+        ...array(ref('SkillRead')),
+        description:
+          'First successful structured read per skill this turn. Automatic means no explicit selection was observed. Missing on legacy runs. Reads do not guarantee instruction compliance.',
+      },
       plan: str,
       persist: bool,
       serviceTier: str,
@@ -459,6 +470,10 @@ const schemas = {
       serviceTier: str,
       attachments: num,
       skills: num,
+      skillRead: {
+        ...ref('SkillRead'),
+        description: 'Present on skill.read events. No paths, command text or file contents.',
+      },
       model: str,
       effort: str,
       exitCode: { type: 'integer' },

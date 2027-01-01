@@ -3,6 +3,7 @@ import { checkWorkspace, inside, policyFor, selectWorkspace } from './workspaces
 import { projectRoot } from './paths.js'
 import { recentLimit, runSlots } from './monitor.js'
 import { RunHistory } from './run-history.js'
+import { observeSkills } from './skill-access.js'
 import { outputValidator } from './output-schema.js'
 import { QuotaMonitor } from './quota.js'
 import { Requests, decline } from './requests.js'
@@ -79,6 +80,7 @@ class Run {
       persist,
       executionTimeoutSeconds: context.executionTimeoutSeconds,
       turnUsage: null,
+      skillReads: [],
       pendingRequests: 0,
       interaction: context.manual ? 'manual' : 'none',
       ...choice,
@@ -120,7 +122,10 @@ class Run {
     }
     if (
       this.context.attempt &&
-      (type.startsWith('request.') || type === 'run.cancelling' || type === 'run.expiring')
+      (type.startsWith('request.') ||
+        type === 'skill.read' ||
+        type === 'run.cancelling' ||
+        type === 'run.expiring')
     ) {
       try {
         this.context.conversations.progress(info)
@@ -137,6 +142,7 @@ class Run {
   }
   async start(input, body) {
     this.checkCredential()
+    this.context.skillObserver.requested(input, body.prompt)
     const { attempt, conversations } = this.context
     if (attempt) {
       conversations.begin(this.info, this.context.accountKey)
@@ -214,6 +220,14 @@ class Run {
             this.info.output = item.text
         }
         this.record(method, data)
+        if (method === 'item/completed') {
+          for (const read of this.context.skillObserver.reads(item)) {
+            const skillRead = { ...read, at: now() }
+            this.info.skillReads.push(skillRead)
+            this.record('skill.read', { skillRead })
+            if (this.saved) this.context.history.save(this.info)
+          }
+        }
         break
       }
       case 'item/plan/delta':
@@ -313,6 +327,7 @@ class Run {
     this.listeners.clear()
     clearTimeout(this.cancelTimer)
     const rpc = this.rpc
+    this.context.skillObserver = null
     this.rpc = null
     rpc?.close()
     this.context.quota?.invalidate(true)
@@ -386,6 +401,7 @@ class Run {
         input,
       })
       if (result.turnId !== turnId) throw new Problem(409, 'Unexpected turn ID.')
+      this.context.skillObserver?.requested(input, body.message)
       if (attempt && !question) {
         try {
           conversations.steered(this.info, clientId, messageId, body.message)
@@ -724,8 +740,13 @@ export class Runs {
           // Permission candidates never become explicit skill items in the prompt.
           const resources =
             this.autoSkills && body.skills === undefined
-              ? (await skills(rpc, workspace)).map(({ path }) => ({ type: 'implicitSkill', path }))
+              ? (await skills(rpc, workspace)).map(({ name, path }) => ({
+                  type: 'implicitSkill',
+                  name,
+                  path,
+                }))
               : input.filter((item) => item.type === 'skill')
+          context.skillObserver = observeSkills(resources, workspace)
           const persist = !!prior || body.persist === true
           const config = {}
           if (body.webSearch) config.web_search = body.webSearch

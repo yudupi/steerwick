@@ -30,6 +30,7 @@ export function metadata(run) {
     'executionTimeoutSeconds',
     'usage',
     'turnUsage',
+    'skillReads',
     'errorCode',
   ]
   return JSON.stringify(Object.fromEntries(fields.map((key) => [key, run[key]])))

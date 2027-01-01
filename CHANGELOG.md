@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Stream observed skill reads as `skill.read` and retain `skillReads` in run history for live and reopened chats.
+
 - Give sandboxed commands read-only access to explicitly selected [installed skill bundles](docs/developer-guide.md#skill-files-and-agent-instructions) for the current run. Each follow-up resolves its own selection.
 - Enable native [automatic skill selection](docs/developer-guide.md#automatic-skill-selection) with `STEERWICK_AUTO_SKILLS=1`. Omit `skills` to use it or pass an empty list to skip additional file access.
 

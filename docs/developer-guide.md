@@ -392,6 +392,12 @@ policy:
 
 The setting controls additional filesystem reads. It does not hide files already in the workspace, disable native skill discovery or erase prior thread content. Codex retains its provider-specific tool restrictions. Steering cannot change the active sandbox. Each new turn checks the catalog again.
 
+### Observe skill reads
+
+Listen for `skill.read` in the run or conversation event stream. The event's `skillRead` object contains `name`, `source` (`automatic` or `explicit`), `kind` (`instructions` or `resource`) and `at`. Use the run's `skillReads` array for initial display, reconnects and history. Deduplicate by run ID and skill name. Older records can omit this field.
+
+Steerwick records the first successful Codex command with a structured read action for a known skill's `SKILL.md` or a file under its references, scripts, assets or agents directory. An explicit request or recognized `$name` reference takes precedence over automatic classification. Selection alone does not count. Reads from cached context, unclassified shell commands and tools without structured read actions may be invisible. Skill names and read metadata are retained in activity logs and saved run metadata, including metadata-only conversations. These events exclude command text, file contents and paths.
+
 ### Skill files and agent instructions
 
 For explicit selection in Steerwick Chat, use **Skills** before sending the message. For example, choose `steerwick-application-builder` and ask the agent to check the app contract. In a client, look up exact enabled names with `GET /v1/skills`. A run checks them again in the selected workspace. Send this body to `POST /v1/runs` or pass it to Python `client.start_run(body)` or TypeScript `client.startRun(body)`.

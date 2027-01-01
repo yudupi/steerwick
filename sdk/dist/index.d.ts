@@ -158,6 +158,7 @@ export declare class SteerwickClient {
         turnId: string;
         interaction?: "none" | "manual";
         pendingRequests?: number;
+        skillReads?: components["schemas"]["SkillRead"][];
         plan?: string;
         persist?: boolean;
         serviceTier?: string;
@@ -193,6 +194,7 @@ export declare class SteerwickClient {
         turnId: string;
         interaction?: "none" | "manual";
         pendingRequests?: number;
+        skillReads?: components["schemas"]["SkillRead"][];
         plan?: string;
         persist?: boolean;
         serviceTier?: string;
@@ -236,6 +238,7 @@ export declare class SteerwickClient {
         turnId: string;
         interaction?: "none" | "manual";
         pendingRequests?: number;
+        skillReads?: components["schemas"]["SkillRead"][];
         plan?: string;
         persist?: boolean;
         serviceTier?: string;
@@ -273,6 +276,7 @@ export declare class SteerwickClient {
         turnId: string;
         interaction?: "none" | "manual";
         pendingRequests?: number;
+        skillReads?: components["schemas"]["SkillRead"][];
         plan?: string;
         persist?: boolean;
         serviceTier?: string;
@@ -343,6 +347,7 @@ export declare class SteerwickClient {
         turnId: string;
         interaction?: "none" | "manual";
         pendingRequests?: number;
+        skillReads?: components["schemas"]["SkillRead"][];
         plan?: string;
         persist?: boolean;
         serviceTier?: string;
@@ -383,6 +388,7 @@ export declare class SteerwickClient {
         turnId: string;
         interaction?: "none" | "manual";
         pendingRequests?: number;
+        skillReads?: components["schemas"]["SkillRead"][];
         plan?: string;
         persist?: boolean;
         serviceTier?: string;

@@ -3898,6 +3898,41 @@
           "message"
         ]
       },
+      "SkillRead": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "automatic",
+              "explicit"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "instructions",
+              "resource"
+            ]
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "name",
+          "source",
+          "kind",
+          "at"
+        ]
+      },
       "Run": {
         "type": "object",
         "additionalProperties": false,
@@ -3962,6 +3997,13 @@
           "pendingRequests": {
             "type": "integer",
             "minimum": 0
+          },
+          "skillReads": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkillRead"
+            },
+            "description": "First successful structured read per skill this turn. Automatic means no explicit selection was observed. Missing on legacy runs. Reads do not guarantee instruction compliance."
           },
           "plan": {
             "type": "string"
@@ -4190,6 +4232,10 @@
           "skills": {
             "type": "integer",
             "minimum": 0
+          },
+          "skillRead": {
+            "$ref": "#/components/schemas/SkillRead",
+            "description": "Present on skill.read events. No paths, command text or file contents."
           },
           "model": {
             "type": "string"

@@ -1028,6 +1028,15 @@ export interface components {
             /** @description Installed app and plugin IDs from GET /v1/integrations. */
             mentions?: string[];
         };
+        SkillRead: {
+            name: string;
+            /** @enum {string} */
+            source: "automatic" | "explicit";
+            /** @enum {string} */
+            kind: "instructions" | "resource";
+            /** Format: date-time */
+            at: string;
+        };
         Run: {
             /** Format: uuid */
             id: string;
@@ -1056,6 +1065,8 @@ export interface components {
             /** @enum {string} */
             interaction?: "none" | "manual";
             pendingRequests?: number;
+            /** @description First successful structured read per skill this turn. Automatic means no explicit selection was observed. Missing on legacy runs. Reads do not guarantee instruction compliance. */
+            skillReads?: components["schemas"]["SkillRead"][];
             plan?: string;
             persist?: boolean;
             serviceTier?: string;
@@ -1122,6 +1133,8 @@ export interface components {
             serviceTier?: string;
             attachments?: number;
             skills?: number;
+            /** @description Present on skill.read events. No paths, command text or file contents. */
+            skillRead?: components["schemas"]["SkillRead"];
             model?: string;
             effort?: string;
             exitCode?: number;

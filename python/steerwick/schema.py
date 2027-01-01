@@ -358,6 +358,13 @@ class Steering(_SteeringRequired, total=False):
     mentions: list[str]
 
 
+class SkillRead(TypedDict):
+    name: str
+    source: Literal["automatic", "explicit"]
+    kind: Literal["instructions", "resource"]
+    at: str
+
+
 class _RunRequired(TypedDict):
     id: str
     workspace: str
@@ -379,6 +386,7 @@ class Run(_RunRequired, total=False):
     contextWindow: int
     interaction: Literal["none", "manual"]
     pendingRequests: int
+    skillReads: list[SkillRead]
     plan: str
     persist: bool
     serviceTier: str
@@ -432,6 +440,7 @@ class Activity(_ActivityRequired, total=False):
     serviceTier: str
     attachments: int
     skills: int
+    skillRead: SkillRead
     model: str
     effort: str
     exitCode: int

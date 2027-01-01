@@ -228,6 +228,10 @@ const schemas = {
     }),
     features: object({
       streaming: bool,
+      approvedWeb: {
+        ...bool,
+        description: 'This server allows webSearch=approved on individual turns for either provider.',
+      },
       autoSkills: {
         ...bool,
         description:
@@ -335,7 +339,11 @@ const schemas = {
         description:
           'Optional native Codex collaboration mode (experimental). Plan mode returns a proposed plan. Enable manual interaction for questions.',
       },
-      webSearch: one('disabled', 'cached', 'indexed', 'live'),
+      webSearch: {
+        ...one('disabled', 'cached', 'indexed', 'live', 'approved'),
+        description:
+          'approved enables server-approved domains via the Codex network proxy and configured Steerwick search sources on this turn only. Check capabilities.features.approvedWeb. Omit manual review and app mentions. Other enabled modes use provider-native search (OpenAI only).',
+      },
       verbosity: one('low', 'medium', 'high'),
       reasoningSummary: one('auto', 'concise', 'detailed', 'none'),
       serviceTier: {
@@ -1048,6 +1056,16 @@ endpoint('post', '/v1/runs', 'startRun', 'Start a new Codex turn', 'RunResponse'
         prompt: 'Explain how a hash map handles collisions in two sentences.',
       },
     },
+    approvedSearch: {
+      summary: 'Search approved news sites · either provider',
+      description:
+        'Requires STEERWICK_WEB_ALLOW including news.google.com. Check capabilities.features.approvedWeb.',
+      value: {
+        provider: 'ollama',
+        webSearch: 'approved',
+        prompt: 'Find one current astronomy headline and cite the source.',
+      },
+    },
     chatOpenAI: {
       summary: 'Chat 1 · Start with OpenAI',
       value: { provider: 'openai', persist: true, prompt: chatPrompt },
@@ -1119,7 +1137,7 @@ endpoint('post', '/v1/runs', 'startRun', 'Start a new Codex turn', 'RunResponse'
   },
   description:
     '**Workspace and sandbox**\n\nCheck `GET /v1/access` with the same token. Omit both fields for the app defaults. Set `workspace` to an existing child such as `drafts` and `sandbox` to `read-only` or `workspace-write`. For multipart put both inside `options`. Access outside the grant returns 403. A saved thread keeps its directory and can only reduce permissions. The response includes the effective settings.\n\n' +
-    '**Choose a provider**\n\nNew runs default to `openai` (ChatGPT subscription). Choose `ollama` for local inference. Use `GET /v1/models?provider=ollama` for model IDs and efforts. Ollama runs disable connected app mentions and web search. Saved threads stay on their original provider.\n\n' +
+    '**Choose a provider**\n\nNew runs default to `openai` (ChatGPT subscription). Choose `ollama` for local inference. Use `GET /v1/models?provider=ollama` for model IDs and efforts. Ollama disables app mentions and hosted search. Both providers accept webSearch="approved" if features.approvedWeb is true. Saved threads stay on their original provider.\n\n' +
     '**Ollama context window**\n\nSet `contextWindow` in tokens for this request only. Omit for the usual 65,536 tokens or the smaller model limit. Values above `maxContextWindow` and OpenAI overrides return HTTP 400. For multipart, include it in `options`.\n\n' +
     '**Multi-turn chat**\n\nChoose one **Chat 1** JSON example (OpenAI or Ollama), then **Chat 2** and **Chat 3**. Set `waitSeconds` to 30. If still running, poll `GET /v1/runs/{id}`. After each completed turn, copy its new `id` into the next example’s `previousRunId`. Leave Idempotency-Key blank or use a different key per turn. Codex saves the thread, which can include messages and files.\n\n' +
     '**Attach files in one request**\n\n' +
@@ -1308,7 +1326,7 @@ endpoint('post', chat + '/messages', 'sendMessage', 'Send a prompt as a new turn
   code: 202,
   description:
     'Set waitSeconds to 30 to try a sequence. Save runId immediately. Check run.status and read run.output on completion with runs:read. Without that grant run contains only a receipt. Poll GET /v1/runs/{id} after 202. A busy conversation returns 409. Wait or explicitly steer the active run. Send only the new prompt, without previousRunId or thread IDs.\n\n' +
-    'Choose multipart/form-data for direct files. Put turn settings in options. Ollama does not support connected app mentions or enabled web search. contextWindow applies only to Ollama. Do not combine plan mode and outputSchema. Manual review must be enabled for each turn and on the server. Handle requests through the Runs API.',
+    'Choose multipart/form-data for direct files. Put turn settings in options. Ollama allows disabled or approved search and no app mentions. Use webSearch="approved" for a single turn on either provider when features.approvedWeb is true. contextWindow applies only to Ollama. Do not combine plan mode and outputSchema. Manual review must be enabled for each turn and on the server. Handle requests through the Runs API.',
   examples: {
     design: {
       summary: '1 · Design the app',

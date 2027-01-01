@@ -247,7 +247,7 @@ A revision is a version of chat state. It can advance several times during one t
 | Model and effort | Select an exact model ID and supported effort from discovery. If no model is pinned, the first selected model becomes the default. Override per message or PATCH future defaults. Clear a custom effort with `null`. Check `actualModel` when Codex reports a reroute. |
 | Ollama context | A chat-level `contextWindow` applies to each turn. A message override applies once. Clear the chat preference with `null`. The default is 65,536 tokens or the smaller model limit. OpenAI rejects this option. |
 | Sandbox | New chats start read-only even with a writer token. Request `workspace-write` explicitly at creation with both server and token authorization. Narrowing to read-only on a later turn applies to future turns too. |
-| Turn options | Send `interaction`, timeouts, `outputSchema`, `mode`, tools and other [run options](../README.md#other-options) per message. Plan mode conflicts with structured output. Ollama disallows connected app mentions and enabled web search. |
+| Turn options | Send `interaction`, timeouts, `outputSchema`, `mode`, tools and other [run options](../README.md#other-options) per message. Plan mode conflicts with structured output. Ollama disallows connected app mentions and hosted search. Set [`webSearch: "approved"`](developer-guide.md#approved-web-access) on a single message with either provider. |
 | IDs and persistence | Omit `previousRunId`, `provider`, `workspace`, `persist` and native IDs from messages. The chat already owns those decisions. |
 
 ## Recover a lost response

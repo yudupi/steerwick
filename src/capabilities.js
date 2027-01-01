@@ -73,6 +73,7 @@ export async function capabilities(runs, policy = { sandbox: runs.sandbox }) {
     providers: { openai, ollama },
     features: {
       streaming: true,
+      approvedWeb: !!runs.web,
       autoSkills: runs.autoSkills === true,
       steering: true,
       uploads: true,

@@ -934,7 +934,7 @@
       "post": {
         "operationId": "startRun",
         "summary": "Start a new Codex turn",
-        "description": "**Workspace and sandbox**\n\nCheck `GET /v1/access` with the same token. Omit both fields for the app defaults. Set `workspace` to an existing child such as `drafts` and `sandbox` to `read-only` or `workspace-write`. For multipart put both inside `options`. Access outside the grant returns 403. A saved thread keeps its directory and can only reduce permissions. The response includes the effective settings.\n\n**Choose a provider**\n\nNew runs default to `openai` (ChatGPT subscription). Choose `ollama` for local inference. Use `GET /v1/models?provider=ollama` for model IDs and efforts. Ollama runs disable connected app mentions and web search. Saved threads stay on their original provider.\n\n**Ollama context window**\n\nSet `contextWindow` in tokens for this request only. Omit for the usual 65,536 tokens or the smaller model limit. Values above `maxContextWindow` and OpenAI overrides return HTTP 400. For multipart, include it in `options`.\n\n**Multi-turn chat**\n\nChoose one **Chat 1** JSON example (OpenAI or Ollama), then **Chat 2** and **Chat 3**. Set `waitSeconds` to 30. If still running, poll `GET /v1/runs/{id}`. After each completed turn, copy its new `id` into the next example’s `previousRunId`. Leave Idempotency-Key blank or use a different key per turn. Codex saves the thread, which can include messages and files.\n\n**Attach files in one request**\n\nChoose `multipart/form-data` in the request body dropdown. Enter a prompt, select one or more files under **files**, and click **Execute**. No upload ID is needed. Set `waitSeconds` to 30 to wait up to 30 seconds for a response.\n\nOptional **options** accepts the JSON run settings except `prompt`, for example `{\"provider\":\"ollama\",\"model\":\"gemma4:12b\",\"effort\":\"None\",\"contextWindow\":131072}`. Use the **application/json** examples below as templates.\n\n**Reuse an upload with application/json**\n\n1. Send one file to `POST /v1/uploads` and copy the response `id`.\n2. Choose **Use an uploaded file** in Examples. Replace the sample UUID in `attachments[0].uploadId` with that `id`. Add one object per file.\n3. Click **Execute** before `expiresAt` (default 15 minutes after upload).\n\nOnly previously uploaded files need `uploadId`. Inline text and base64 attachments omit it. For a prompt alone, omit `attachments`.\n\nRuns are non-interactive unless you choose manual. For a test, check that GET /v1/access shows manualRequests=true, choose Manual approval test, set waitSeconds to 30, then Execute. Copy the run id to GET /v1/runs/{id}/requests. Check the full command before responding. Choose Decline for the first test. This uses one real Codex turn. Set persist to save a thread for continuation.\n\nRequires `runs:create`. Runs and uploads belong to the calling client.\n\nWithout runs:read the response is a RunReceipt containing only id, provider, status, startedAt and optional finishedAt. Waiting or retrying a request does not grant access to results.",
+        "description": "**Workspace and sandbox**\n\nCheck `GET /v1/access` with the same token. Omit both fields for the app defaults. Set `workspace` to an existing child such as `drafts` and `sandbox` to `read-only` or `workspace-write`. For multipart put both inside `options`. Access outside the grant returns 403. A saved thread keeps its directory and can only reduce permissions. The response includes the effective settings.\n\n**Choose a provider**\n\nNew runs default to `openai` (ChatGPT subscription). Choose `ollama` for local inference. Use `GET /v1/models?provider=ollama` for model IDs and efforts. Ollama disables app mentions and hosted search. Both providers accept webSearch=\"approved\" if features.approvedWeb is true. Saved threads stay on their original provider.\n\n**Ollama context window**\n\nSet `contextWindow` in tokens for this request only. Omit for the usual 65,536 tokens or the smaller model limit. Values above `maxContextWindow` and OpenAI overrides return HTTP 400. For multipart, include it in `options`.\n\n**Multi-turn chat**\n\nChoose one **Chat 1** JSON example (OpenAI or Ollama), then **Chat 2** and **Chat 3**. Set `waitSeconds` to 30. If still running, poll `GET /v1/runs/{id}`. After each completed turn, copy its new `id` into the next example’s `previousRunId`. Leave Idempotency-Key blank or use a different key per turn. Codex saves the thread, which can include messages and files.\n\n**Attach files in one request**\n\nChoose `multipart/form-data` in the request body dropdown. Enter a prompt, select one or more files under **files**, and click **Execute**. No upload ID is needed. Set `waitSeconds` to 30 to wait up to 30 seconds for a response.\n\nOptional **options** accepts the JSON run settings except `prompt`, for example `{\"provider\":\"ollama\",\"model\":\"gemma4:12b\",\"effort\":\"None\",\"contextWindow\":131072}`. Use the **application/json** examples below as templates.\n\n**Reuse an upload with application/json**\n\n1. Send one file to `POST /v1/uploads` and copy the response `id`.\n2. Choose **Use an uploaded file** in Examples. Replace the sample UUID in `attachments[0].uploadId` with that `id`. Add one object per file.\n3. Click **Execute** before `expiresAt` (default 15 minutes after upload).\n\nOnly previously uploaded files need `uploadId`. Inline text and base64 attachments omit it. For a prompt alone, omit `attachments`.\n\nRuns are non-interactive unless you choose manual. For a test, check that GET /v1/access shows manualRequests=true, choose Manual approval test, set waitSeconds to 30, then Execute. Copy the run id to GET /v1/runs/{id}/requests. Check the full command before responding. Choose Decline for the first test. This uses one real Codex turn. Set persist to save a thread for continuation.\n\nRequires `runs:create`. Runs and uploads belong to the calling client.\n\nWithout runs:read the response is a RunReceipt containing only id, provider, status, startedAt and optional finishedAt. Waiting or retrying a request does not grant access to results.",
         "tags": [
           "Runs"
         ],
@@ -1125,6 +1125,15 @@
                     "model": "nemotron-3.5-bolt:e4b",
                     "effort": "None",
                     "prompt": "Explain how a hash map handles collisions in two sentences."
+                  }
+                },
+                "approvedSearch": {
+                  "summary": "Search approved news sites · either provider",
+                  "description": "Requires STEERWICK_WEB_ALLOW including news.google.com. Check capabilities.features.approvedWeb.",
+                  "value": {
+                    "provider": "ollama",
+                    "webSearch": "approved",
+                    "prompt": "Find one current astronomy headline and cite the source."
                   }
                 },
                 "chatOpenAI": {
@@ -2070,7 +2079,7 @@
       "post": {
         "operationId": "sendMessage",
         "summary": "Send a prompt as a new turn",
-        "description": "Set waitSeconds to 30 to try a sequence. Save runId immediately. Check run.status and read run.output on completion with runs:read. Without that grant run contains only a receipt. Poll GET /v1/runs/{id} after 202. A busy conversation returns 409. Wait or explicitly steer the active run. Send only the new prompt, without previousRunId or thread IDs.\n\nChoose multipart/form-data for direct files. Put turn settings in options. Ollama does not support connected app mentions or enabled web search. contextWindow applies only to Ollama. Do not combine plan mode and outputSchema. Manual review must be enabled for each turn and on the server. Handle requests through the Runs API.\n\nRequires `conversations:write` and `runs:create`.",
+        "description": "Set waitSeconds to 30 to try a sequence. Save runId immediately. Check run.status and read run.output on completion with runs:read. Without that grant run contains only a receipt. Poll GET /v1/runs/{id} after 202. A busy conversation returns 409. Wait or explicitly steer the active run. Send only the new prompt, without previousRunId or thread IDs.\n\nChoose multipart/form-data for direct files. Put turn settings in options. Ollama allows disabled or approved search and no app mentions. Use webSearch=\"approved\" for a single turn on either provider when features.approvedWeb is true. contextWindow applies only to Ollama. Do not combine plan mode and outputSchema. Manual review must be enabled for each turn and on the server. Handle requests through the Runs API.\n\nRequires `conversations:write` and `runs:create`.",
         "tags": [
           "Conversations"
         ],
@@ -3271,6 +3280,10 @@
               "streaming": {
                 "type": "boolean"
               },
+              "approvedWeb": {
+                "type": "boolean",
+                "description": "This server allows webSearch=approved on individual turns for either provider."
+              },
               "autoSkills": {
                 "type": "boolean",
                 "description": "When skills is omitted, eligible installed bundles are readable for native Codex selection."
@@ -3299,6 +3312,7 @@
             },
             "required": [
               "streaming",
+              "approvedWeb",
               "autoSkills",
               "steering",
               "uploads",
@@ -3721,8 +3735,10 @@
               "disabled",
               "cached",
               "indexed",
-              "live"
-            ]
+              "live",
+              "approved"
+            ],
+            "description": "approved enables server-approved domains via the Codex network proxy and configured Steerwick search sources on this turn only. Check capabilities.features.approvedWeb. Omit manual review and app mentions. Other enabled modes use provider-native search (OpenAI only)."
           },
           "verbosity": {
             "type": "string",
@@ -4813,8 +4829,10 @@
               "disabled",
               "cached",
               "indexed",
-              "live"
-            ]
+              "live",
+              "approved"
+            ],
+            "description": "approved enables server-approved domains via the Codex network proxy and configured Steerwick search sources on this turn only. Check capabilities.features.approvedWeb. Omit manual review and app mentions. Other enabled modes use provider-native search (OpenAI only)."
           },
           "verbosity": {
             "type": "string",

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add per-turn [approved web access](docs/developer-guide.md#approved-web-access) for OpenAI and Ollama, including a public search MCP tool and a restricted Codex command proxy.
 - Stream observed skill reads as `skill.read` and retain `skillReads` in run history for live and reopened chats.
 
 - Give sandboxed commands read-only access to explicitly selected [installed skill bundles](docs/developer-guide.md#skill-files-and-agent-instructions) for the current run. Each follow-up resolves its own selection.

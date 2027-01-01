@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { webPolicy } from './web.js'
 import { directory, inside, sandboxes } from './workspaces.js'
 
 export const projectRoot = realpathSync(fileURLToPath(new URL('../', import.meta.url)))
@@ -37,6 +38,7 @@ export function resolvePaths(input = process.env, root = projectRoot, userHome =
     workspace,
     sandbox,
     manualRequests: env.STEERWICK_MANUAL_REQUESTS === '1',
+    web: webPolicy(env),
     autoSkills: env.STEERWICK_AUTO_SKILLS === '1',
     transcripts: env.STEERWICK_TRANSCRIPTS !== '0',
     extraRoots: env.STEERWICK_WORKSPACE_ROOTS?.split(delimiter) ?? [],

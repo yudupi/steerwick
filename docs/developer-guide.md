@@ -85,6 +85,8 @@ These are environment variables. Set them in your shell or launcher. A one-comma
 | `STEERWICK_CORS_ORIGINS` | Unset | Same-origin by default. Use a comma-separated list of exact browser origins or `*` for every origin. Protected routes require a scoped bearer token. |
 | `STEERWICK_SANDBOX` | `read-only` | Server limit and owner default. The other supported value is `workspace-write`. |
 | `STEERWICK_MANUAL_REQUESTS` | Off | `1` enables review for runs that request `interaction: "manual"`. Other runs stay non-interactive. |
+| `STEERWICK_WEB_ALLOW` | Unset | Exact public hostnames or IPs for [approved web access](#approved-web-access) on explicitly selected turns. |
+| `STEERWICK_WEB_BLOCK` | Unset | Comma-separated hostnames or IPs to exclude. Takes precedence over the allowlist. |
 | `STEERWICK_AUTO_SKILLS` | Off | `1` enables [automatic skill selection](#automatic-skill-selection) for every app when a turn omits `skills`. |
 | `STEERWICK_MAX_RUN_SECONDS` | `3600` | Execution limit and default in seconds, 1–86400. Each run may request a shorter deadline. |
 | `STEERWICK_UPLOAD_SECONDS` | `900` | In-memory reusable upload lifetime, 1–86400 seconds. |
@@ -95,6 +97,44 @@ These are environment variables. Set them in your shell or launcher. A one-comma
 | `CODEX_HOME` | CLI default, usually `~/.codex` | Optional CLI-managed configuration and credentials directory. Keep it outside all workspace roots. |
 
 For a custom port, use `PORT=8790 npm run up` and `PORT=8790 npm run down`. Client URLs then start with `http://127.0.0.1:8790`. Keep the listener private. Do not expose it via tunnels or shared proxies.
+
+## Approved web access
+
+Both providers support live lookups through the same opt-in setting. Start with a short list. Stop an existing instance after its runs finish and keep your other startup settings.
+
+```sh
+STEERWICK_WEB_ALLOW='www.bing.com,news.google.com,en.wikipedia.org,developer.mozilla.org' \
+STEERWICK_WEB_BLOCK='example.org' \
+npm run up
+```
+
+Use comma-separated **exact hostnames or public IP literals**. Add each desired subdomain and redirect destination separately. Omit schemes, paths, wildcards, ports and CIDR ranges. Block entries win, including parent domains of listed hosts. Literal IP rules apply to IP destinations. Block a hostname by name to exclude it regardless of address. Private, loopback and link-local IPs cannot be approved. An empty effective list turns the feature off. Restart after editing either setting.
+
+1. Check `GET /v1/capabilities` for `features.approvedWeb`. Any client with permission to submit a turn can request the configured policy. Clients cannot supply their own list.
+2. In Chat, reload and click the model. Choose **Web search → Approved sites · live** and apply. The chip clears on send. In Swagger, choose **Search approved news sites** under **POST /v1/runs**. For a conversation, send the same `webSearch` value on the message alongside `expectedRevision`. For multipart, put it inside `options`.
+3. Use a fresh request for each lookup. Steering keeps the current policy. Omit manual review and app mentions on approved turns. Requests for approved search when disabled return 403. Conflicting options return 400.
+
+```json
+{
+  "provider": "ollama",
+  "model": "gemma4:12b",
+  "sandbox": "read-only",
+  "webSearch": "approved",
+  "prompt": "Find one current astronomy headline and cite the publisher, date and link."
+}
+```
+
+For OpenAI, change `provider` to `openai` and omit the model or choose one from discovery. OpenAI's existing `live` option uses provider-hosted search and does not enable command networking.
+
+| Approved host | Steerwick MCP search source |
+| --- | --- |
+| `www.bing.com` | Web results via RSS |
+| `news.google.com` | News headlines via RSS |
+| `en.wikipedia.org` | Wikipedia title search |
+
+Other approved hosts are available to proxy-aware commands such as `curl -fsSL --max-time 15`. Check the exit code before piping output into filters. A result link is not an automatic grant to open that site. Sites can rate-limit or reject requests. The helper uses fixed HTTPS endpoints, no redirects and a bounded response. No additional search key is needed.
+
+Queries and data sent to approved hosts leave the computer even with local inference. The host list is included in the turn context. Use public hostnames and avoid sensitive content. The [Codex network proxy](https://developers.openai.com/codex/permissions/) limits sandboxed commands. External MCP servers, plugins, hooks and provider-side tools have independent permissions. This setting is separate from browser CORS, generated-app previews and file permissions. Run `npm run check:isolation` after CLI changes.
 
 ## Browser access
 
@@ -356,7 +396,7 @@ Generate one UUID per intentional button press and reuse it only for retries of 
 ### Select models and follow up
 
 1. Use `GET /v1/models?provider=ollama` or `GET /v1/models?provider=openai`. Pick a selectable ID and one of its advertised effort labels. Omit `model` and `effort` to use provider defaults. Ollama accepts `contextWindow` in tokens within the model’s advertised maximum.
-2. Discover skills and integrations for the credential's default workspace using `GET /v1/skills` and `GET /v1/integrations`. A run resolves requested skills and mentions in its selected directory. Ollama disables connected app mentions and web search.
+2. Discover skills and integrations for the credential's default workspace using `GET /v1/skills` and `GET /v1/integrations`. A run resolves requested skills and mentions in its selected directory. Ollama disables connected app mentions and provider-hosted search. Offer `webSearch: "approved"` per turn on either provider only when `features.approvedWeb` is true.
 3. For an active turn, use `POST /v1/runs/{id}/steer` with `{"message":"Focus on the next deadline."}`. For a follow-up, use the appropriate continuation route below.
 4. A failed network request can still have started work. Use [retry keys and deadlines](../README.md#reliable-starts-and-time-limits) and inspect recent runs after a restart.
 
@@ -419,7 +459,7 @@ Choose an installed model or use `"provider": "openai"` and omit `model`. For a 
 | Installed skill | An explicit selection gives sandboxed commands read access to the directory containing `SKILL.md`, including `references/`, `scripts/`, `assets/` and `agents/openai.yaml`. Scripts still run under the existing sandbox limits. |
 | Project skill | A skill inside the selected workspace uses the workspace's existing permissions. |
 | Agent instructions | Codex loads applicable global and project [AGENTS.md instructions](https://developers.openai.com/codex/guides/agents-md/) during setup. Put project guidance in the workspace's `AGENTS.md`. Selecting a skill gives no general access to Codex configuration or custom agent definitions. |
-| Callable apps and plugins | Use **Apps** or pass `mentions` with IDs from `GET /v1/integrations`. Sign-in, provider support and tool permissions still apply. Ollama disables connected app mentions and web search. Local GGUF runs also disable plugins. |
+| Callable apps and plugins | Use **Apps** or pass `mentions` with IDs from `GET /v1/integrations`. Sign-in, provider support and tool permissions still apply. Ollama disables connected app mentions and provider-hosted search. Offer `webSearch: "approved"` per turn on either provider only when `features.approvedWeb` is true. Local GGUF runs also disable plugins. |
 
 For external files, Steerwick accepts individual bundles directly under `$CODEX_HOME/skills/`, `$CODEX_HOME/skills/.system/`, `~/.agents/skills/` and `$CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>/skills/`. The default Codex home is `~/.codex`. Keep secrets out of these bundles. Any app allowed to start a turn can request an enabled skill by name. Only select trusted skills.
 

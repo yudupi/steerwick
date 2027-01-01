@@ -3,6 +3,7 @@ import { checkWorkspace, inside, policyFor, selectWorkspace } from './workspaces
 import { projectRoot } from './paths.js'
 import { recentLimit, runSlots } from './monitor.js'
 import { RunHistory } from './run-history.js'
+import { webGuidance } from './web.js'
 import { observeSkills } from './skill-access.js'
 import { outputValidator } from './output-schema.js'
 import { QuotaMonitor } from './quota.js'
@@ -487,14 +488,16 @@ export class Runs {
     logs,
     stateDir = logs,
     manualRequests = false,
+    web = null,
     autoSkills = false,
     transcripts = true,
-    connect = (cwd, provider, model, mode) =>
+    connect = (cwd, provider, model, mode, turnWeb) =>
       new Codex(cwd, provider, model, {
         root: projectRoot,
         stateDir,
         workspace: cwd,
         sandbox: mode,
+        web: turnWeb,
       }),
     localModels = ollamaModels,
     quotaIntervalMs,
@@ -506,7 +509,16 @@ export class Runs {
   }) {
     workspace = realpathSync.native(workspace)
     this.workspaceRoots = workspaceRoots ?? [workspace]
-    Object.assign(this, { workspace, sandbox, logs, connect, manualRequests, autoSkills, localModels })
+    Object.assign(this, {
+      workspace,
+      sandbox,
+      logs,
+      connect,
+      manualRequests,
+      web,
+      autoSkills,
+      localModels,
+    })
     mkdirSync(logs, { recursive: true, mode: 0o700 })
     for (const [value, name, min, max] of [
       [maxRunSeconds, 'maxRunSeconds', 1, 86400],
@@ -564,6 +576,7 @@ export class Runs {
       manual = false,
       provider = 'openai',
       localModel,
+      web,
     } = {},
   ) {
     if (this.closed) throw new Problem(503, 'Local server stopped.')
@@ -577,7 +590,7 @@ export class Runs {
         2,
       )
     checkWorkspace(workspace, this.workspaceRoots)
-    const rpc = this.connect(workspace, provider, localModel, sandbox)
+    const rpc = this.connect(workspace, provider, localModel, sandbox, web)
     this.clients.add(rpc)
     this.pools[pool]++
     const release = () => {
@@ -682,8 +695,16 @@ export class Runs {
     const local = provider === 'ollama'
     if (!local && body.contextWindow !== undefined)
       throw new Problem(400, 'contextWindow is supported only for Ollama runs.')
-    if (local && (body.mentions?.length || (body.webSearch && body.webSearch !== 'disabled')))
-      throw new Problem(400, 'Connected app mentions and web search are disabled for Ollama.')
+    const web = body.webSearch === 'approved' ? this.web : null
+    if (body.webSearch === 'approved' && !web)
+      throw new Problem(403, 'Set STEERWICK_WEB_ALLOW on the server first.', 'WEB_DISABLED')
+    if (web && (manual || body.mentions?.length))
+      throw new Problem(
+        400,
+        'Approved web turns require automatic sandbox enforcement. Omit manual review and app mentions.',
+      )
+    if (local && (body.mentions?.length || (!web && body.webSearch && body.webSearch !== 'disabled')))
+      throw new Problem(400, 'Ollama supports disabled or approved web search and no app mentions.')
     if (prior) {
       if (!prior.persist || body.persist === false)
         throw new Problem(400, 'Continuation requires a persisted run.')
@@ -749,7 +770,8 @@ export class Runs {
           context.skillObserver = observeSkills(resources, workspace)
           const persist = !!prior || body.persist === true
           const config = {}
-          if (body.webSearch) config.web_search = body.webSearch
+          if (body.webSearch) config.web_search = web ? 'disabled' : body.webSearch
+          if (web) input[0].text = webGuidance(web) + '\n\n' + input[0].text
           if (body.verbosity) config.model_verbosity = body.verbosity
           checkWorkspace(workspace, policy.roots)
           const t = await rpc.call(
@@ -798,6 +820,7 @@ export class Runs {
           workspace,
           sandbox,
           keep: true,
+          web,
           experimental: !!body.mode || manual,
           manual,
           provider,

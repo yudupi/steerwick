@@ -351,7 +351,7 @@ export interface paths {
          *
          *     **Choose a provider**
          *
-         *     New runs default to `openai` (ChatGPT subscription). Choose `ollama` for local inference. Use `GET /v1/models?provider=ollama` for model IDs and efforts. Ollama runs disable connected app mentions and web search. Saved threads stay on their original provider.
+         *     New runs default to `openai` (ChatGPT subscription). Choose `ollama` for local inference. Use `GET /v1/models?provider=ollama` for model IDs and efforts. Ollama disables app mentions and hosted search. Both providers accept webSearch="approved" if features.approvedWeb is true. Saved threads stay on their original provider.
          *
          *     **Ollama context window**
          *
@@ -605,7 +605,7 @@ export interface paths {
          * Send a prompt as a new turn
          * @description Set waitSeconds to 30 to try a sequence. Save runId immediately. Check run.status and read run.output on completion with runs:read. Without that grant run contains only a receipt. Poll GET /v1/runs/{id} after 202. A busy conversation returns 409. Wait or explicitly steer the active run. Send only the new prompt, without previousRunId or thread IDs.
          *
-         *     Choose multipart/form-data for direct files. Put turn settings in options. Ollama does not support connected app mentions or enabled web search. contextWindow applies only to Ollama. Do not combine plan mode and outputSchema. Manual review must be enabled for each turn and on the server. Handle requests through the Runs API.
+         *     Choose multipart/form-data for direct files. Put turn settings in options. Ollama allows disabled or approved search and no app mentions. Use webSearch="approved" for a single turn on either provider when features.approvedWeb is true. contextWindow applies only to Ollama. Do not combine plan mode and outputSchema. Manual review must be enabled for each turn and on the server. Handle requests through the Runs API.
          *
          *     Requires `conversations:write` and `runs:create`.
          */
@@ -858,6 +858,8 @@ export interface components {
             };
             features: {
                 streaming: boolean;
+                /** @description This server allows webSearch=approved on individual turns for either provider. */
+                approvedWeb: boolean;
                 /** @description When skills is omitted, eligible installed bundles are readable for native Codex selection. */
                 autoSkills: boolean;
                 steering: boolean;
@@ -982,8 +984,11 @@ export interface components {
              * @enum {string}
              */
             mode?: "default" | "plan";
-            /** @enum {string} */
-            webSearch?: "disabled" | "cached" | "indexed" | "live";
+            /**
+             * @description approved enables server-approved domains via the Codex network proxy and configured Steerwick search sources on this turn only. Check capabilities.features.approvedWeb. Omit manual review and app mentions. Other enabled modes use provider-native search (OpenAI only).
+             * @enum {string}
+             */
+            webSearch?: "disabled" | "cached" | "indexed" | "live" | "approved";
             /** @enum {string} */
             verbosity?: "low" | "medium" | "high";
             /** @enum {string} */
@@ -1284,8 +1289,11 @@ export interface components {
              * @enum {string}
              */
             mode?: "default" | "plan";
-            /** @enum {string} */
-            webSearch?: "disabled" | "cached" | "indexed" | "live";
+            /**
+             * @description approved enables server-approved domains via the Codex network proxy and configured Steerwick search sources on this turn only. Check capabilities.features.approvedWeb. Omit manual review and app mentions. Other enabled modes use provider-native search (OpenAI only).
+             * @enum {string}
+             */
+            webSearch?: "disabled" | "cached" | "indexed" | "live" | "approved";
             /** @enum {string} */
             verbosity?: "low" | "medium" | "high";
             /** @enum {string} */

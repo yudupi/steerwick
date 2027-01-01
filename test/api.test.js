@@ -142,6 +142,7 @@ async function fixture(t, overrides = {}) {
   const runs = new Runs({
     quotaIntervalMs: overrides.quotaIntervalMs,
     manualRequests: overrides.manualRequests ?? false,
+    web: overrides.web,
     autoSkills: overrides.autoSkills ?? false,
     transcripts: overrides.transcripts,
     workspace: overrides.workspace ?? process.cwd(),
@@ -149,8 +150,8 @@ async function fixture(t, overrides = {}) {
     sandbox: overrides.sandbox ?? 'read-only',
     logs,
     localModels: overrides.localModels,
-    connect: (cwd, provider, model, mode) => {
-      const rpc = Object.assign(new FakeCodex(), overrides, { provider, model, cwd, mode })
+    connect: (cwd, provider, model, mode, turnWeb) => {
+      const rpc = Object.assign(new FakeCodex(), overrides, { provider, model, cwd, mode, turnWeb })
       connections.push(rpc)
       return rpc
     },
@@ -2245,5 +2246,31 @@ test('opt-in browser CORS permits preflights and scoped API requests only', asyn
       (await fetch(baseUrl + '/openapi.json', { headers: { origin: 'https://other.invalid' } })).status,
       corsOrigins === '*' ? 200 : 403,
     )
+  }
+})
+
+test('approved web access is isolated per turn for OpenAI and Ollama', async (t) => {
+  const disabled = await fixture(t, { early: true })
+  assert.equal((await disabled.client.getCapabilities()).features.approvedWeb, false)
+  await assert.rejects(disabled.client.startRun({ prompt: 'x', webSearch: 'approved' }), { status: 403 })
+  const web = { allow: ['news.google.com'], block: [] }
+  const { client, connections } = await fixture(t, {
+    web,
+    early: true,
+    localModels,
+    manualRequests: true,
+  })
+  assert.equal((await client.getCapabilities()).features.approvedWeb, true)
+  for (const provider of ['openai', 'ollama']) {
+    const options = { provider, prompt: 'news', webSearch: 'approved' }
+    for (const extra of [{ interaction: 'manual' }, { mentions: ['app'] }])
+      await assert.rejects(client.startRun({ ...options, ...extra }), { status: 400 })
+    await client.startRun(options)
+    const rpc = connections.at(-1)
+    assert.deepEqual(rpc.turnWeb, web)
+    assert.equal(rpc.calls.find((c) => c.method === 'thread/start').params.config.web_search, 'disabled')
+    assert.match(rpc.calls.find((c) => c.method === 'turn/start').params.input[0].text, /steerwick_web/)
+    await client.startRun({ provider, prompt: 'ordinary' })
+    assert.equal(connections.at(-1).turnWeb, null)
   }
 })

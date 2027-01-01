@@ -4,6 +4,8 @@ Steerwick is a single-user service for trusted software on one computer. Use a c
 
 ## Before a real run
 
+- Leave [approved web access](docs/developer-guide.md#approved-web-access) off unless you trust every app that can submit a turn. When enabled, even a read-only turn can send data to allowed hosts. Allowing a host permits more than reading a page. Review uploads, shared hosting and redirects. Treat tool results as untrusted. This policy covers the Codex command proxy and Steerwick search helper. Review third-party MCP servers, hooks, plugins, provider-hosted search and manual approvals separately.
+
 - Treat enabled [skill bundles](docs/developer-guide.md#skill-files-and-agent-instructions) as readable by apps that can start turns. A selected installed bundle is readable in full, including nested files. With `STEERWICK_AUTO_SKILLS=1`, omitting `skills` makes all eligible installed bundles readable before the model decides which ones to use. Leave this off if you require explicit selection. Keep credentials and private data outside bundles. Files read into model context can remain in a saved thread.
 - Review [workspace and sandbox settings](docs/developer-guide.md#choose-a-workspace-and-sandbox-for-a-run). Keep private service state separate from the workspace and use a dedicated workspace with only the files required.
 - Run `npm run check:isolation` in an ordinary macOS Terminal. A successful handshake alone does not verify operating system sandbox enforcement.

@@ -8,6 +8,8 @@ import { createInterface } from 'node:readline'
 import { Problem } from './problem.js'
 import { localLaunch } from './ollama.js'
 import { skillDirectories } from './skill-access.js'
+import { fileURLToPath } from 'node:url'
+import { networkRules, searchModes } from './web.js'
 export { Problem }
 
 // Explicit process allowlist. Do not pass arbitrary API keys, npm credentials,
@@ -43,7 +45,7 @@ export function codexEnvironment(env) {
 
 // A unique profile avoids merging a similarly named user profile. Keep the
 // single runtime workspace separate from read-only skill resources.
-export function permissionProfile({ workspace, stateDir, root, sandbox }, input = []) {
+export function permissionProfile({ workspace, stateDir, root, sandbox, web }, input = []) {
   const id = 'steerwick_' + randomBytes(10).toString('hex')
   const codexHome = resolve(process.env.CODEX_HOME ?? join(homedir(), '.codex'))
   const paths = [stateDir, join(root, '.local'), join(root, 'logs'), join(codexHome, 'auth.json')]
@@ -56,17 +58,27 @@ export function permissionProfile({ workspace, stateDir, root, sandbox }, input 
   }
   // The launch profile and the per-thread override must enforce the same
   // restrictions. The latter can additionally read selected skill resources.
-  const rules = { filesystem, network: { enabled: false } }
-  const entries = Object.entries(filesystem).map(
-    ([key, value]) => JSON.stringify(key) + '=' + JSON.stringify(value),
-  )
-  const profile =
-    'permissions.' + id + '={filesystem={' + entries.join(',') + '},network={enabled=false}}'
+  const rules = { filesystem, network: networkRules(web) }
+  const toml = (value) =>
+    typeof value === 'object'
+      ? '{' +
+        Object.entries(value)
+          .map(([key, v]) => JSON.stringify(key) + '=' + toml(v))
+          .join(',') +
+        '}'
+      : JSON.stringify(value)
+  const profile = 'permissions.' + id + '=' + toml(rules)
   return {
     id,
     workspace,
     rules,
-    args: ['-c', profile, '-c', 'default_permissions=' + JSON.stringify(id)],
+    args: [
+      '-c',
+      profile,
+      '-c',
+      'default_permissions=' + JSON.stringify(id),
+      ...(web ? ['--enable', 'network_proxy'] : []),
+    ],
   }
 }
 
@@ -119,6 +131,21 @@ export class Codex {
     this.cliPath = resolveCodex()
     const launch =
       provider === 'ollama' ? localLaunch(model) : { args: ['-c', 'model_provider="openai"'] }
+    if (paths?.web) {
+      const modes = searchModes(paths.web)
+      if (modes.length) {
+        const script = fileURLToPath(new URL('./web-search.js', import.meta.url))
+        const args = [script, JSON.stringify({ modes, block: paths.web.block })]
+        launch.args.push(
+          '-c',
+          'mcp_servers.steerwick_web={command=' +
+            JSON.stringify(process.execPath) +
+            ',args=' +
+            JSON.stringify(args) +
+            ',enabled=true,required=true}',
+        )
+      }
+    }
     const child = (this.child = spawn(
       this.cliPath,
       ['app-server', '--stdio', ...launch.args, ...(this.profile?.args ?? [])],
@@ -189,7 +216,11 @@ export class Codex {
     let profile = this.profile
     if (resources.length) {
       profile = permissionProfile(this.paths, resources)
-      options.config = { ...options.config, permissions: { [profile.id]: profile.rules } }
+      options.config = {
+        ...options.config,
+        ...(this.paths?.web ? { default_permissions: profile.id } : {}),
+        permissions: { [profile.id]: profile.rules },
+      }
     }
     const { id, workspace } = profile
     const result = await this.request(method, {
@@ -203,13 +234,21 @@ export class Codex {
       result.cwd !== workspace ||
       result.runtimeWorkspaceRoots?.length !== 1 ||
       result.runtimeWorkspaceRoots[0] !== workspace ||
-      result.sandbox?.networkAccess !== false
+      result.sandbox?.networkAccess !== !!this.paths?.web
     )
       throw new Problem(
         503,
         'Codex did not confirm the restricted workspace permissions. Check the global CLI and managed policy.',
         'PERMISSION_PROFILE_UNAVAILABLE',
       )
+    if (this.paths?.web) {
+      const features = await this.request('experimentalFeature/list', {
+        threadId: result.thread.id,
+        names: ['network_proxy'],
+      })
+      if (!features.data?.some((f) => f.name === 'network_proxy' && f.enabled === true))
+        throw new Problem(503, 'Codex did not confirm the network proxy.', 'WEB_PROXY_UNAVAILABLE')
+    }
     return result
   }
   request(method, params = {}) {

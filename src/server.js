@@ -24,6 +24,7 @@ const runs = new Runs({
   logDays,
   uploadSeconds,
   manualRequests: paths.manualRequests,
+  web: paths.web,
   autoSkills: paths.autoSkills,
   transcripts: paths.transcripts,
 })

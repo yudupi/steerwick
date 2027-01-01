@@ -61,6 +61,8 @@ const files = [
     'runs',
     'server',
     'skill-access',
+    'web',
+    'web-search',
     'workspaces',
   ].map((name) => 'src/' + name + '.js'),
   ...[
@@ -79,7 +81,7 @@ const files = [
     'token',
     'verify-release',
   ].map((name) => 'scripts/' + name + '.js'),
-  ...['api', 'global-cli', 'integration', 'isolation', 'run-engine'].map(
+  ...['api', 'global-cli', 'integration', 'isolation', 'run-engine', 'web'].map(
     (name) => 'test/' + name + '.test.js',
   ),
   ...['README.md', 'sample.md', 'index.js'].map((name) => 'examples/notes/' + name),

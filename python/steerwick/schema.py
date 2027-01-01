@@ -202,6 +202,7 @@ class CapabilitiesProviders(TypedDict):
 
 class CapabilitiesFeatures(TypedDict):
     streaming: bool
+    approvedWeb: bool
     autoSkills: bool
     steering: bool
     uploads: bool
@@ -317,7 +318,7 @@ class Start(_StartRequired, total=False):
     persist: bool
     previousRunId: str
     mode: Literal["default", "plan"]
-    webSearch: Literal["disabled", "cached", "indexed", "live"]
+    webSearch: Literal["disabled", "cached", "indexed", "live", "approved"]
     verbosity: Literal["low", "medium", "high"]
     reasoningSummary: Literal["auto", "concise", "detailed", "none"]
     serviceTier: str
@@ -564,7 +565,7 @@ class SendMessage(_SendMessageRequired, total=False):
     executionTimeoutSeconds: int
     requestTimeoutSeconds: int
     mode: Literal["default", "plan"]
-    webSearch: Literal["disabled", "cached", "indexed", "live"]
+    webSearch: Literal["disabled", "cached", "indexed", "live", "approved"]
     verbosity: Literal["low", "medium", "high"]
     reasoningSummary: Literal["auto", "concise", "detailed", "none"]
     serviceTier: str

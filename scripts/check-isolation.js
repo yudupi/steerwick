@@ -112,6 +112,31 @@ try {
           '). Verify your installed CLI and policy.',
       )
     }
+    // These requests must stop at the proxy. No external service is required.
+    const approved = permissionProfile({
+      ...settings,
+      web: { allow: ['example.com'], block: ['www.example.com'] },
+    })
+    const blocked = spawnSync(
+      cli,
+      [
+        'sandbox',
+        ...approved.args,
+        '--permission-profile',
+        approved.id,
+        '--',
+        '/bin/sh',
+        '-c',
+        `case "$http_proxy" in http://127.0.0.1:*) ;; *) exit 1 ;; esac
+       for url in http://127.0.0.1:8787/health http://www.example.com http://unlisted.invalid; do
+         code=$(/usr/bin/curl -qsS --max-time 3 -o /dev/null -w '%{http_code}' "$url")
+         [ "$code" = 403 ] || exit 2
+       done`,
+      ],
+      { cwd: workspace, env: codexEnvironment(process.env), timeout: 15000 },
+    )
+    if (blocked.status !== 0) throw Error('Codex web proxy isolation failed for ' + sandbox)
+    console.log('Verified web proxy denial for loopback, blocked and unlisted hosts.')
     console.log(
       'Verified ' +
         sandbox +

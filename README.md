@@ -219,7 +219,7 @@ The server sets the maximum access. Each app token selects one directory tree an
 | `read-only` | Read ordinary files in the selected folder. This is the default for the server and app tokens. |
 | `workspace-write` | Read, create, update and delete ordinary files inside the selected folder, subject to OS and CLI restrictions. Requires both a write-enabled server and an explicit write grant for the app. |
 
-No unrestricted mode is available. The sandbox disables direct network access for local commands. Connected services and explicitly approved actions may have broader access. Review [security limitations](SECURITY.md) before choosing folders.
+No unrestricted mode is available. Local commands have no direct network access. For one turn, [approved web access](docs/developer-guide.md#approved-web-access) can give either provider live search and proxied access to selected sites. Connected services and explicitly approved actions may have broader access. Review [security limitations](SECURITY.md) before choosing folders.
 
 ### Give an app a writable reports folder
 
@@ -356,7 +356,7 @@ New runs without a provider use OpenAI. Omitting the model selects the provider 
 
 Ollama discovery reads `/api/tags` and `/api/show` without downloading models. Remote aliases are excluded. The provider list describes supported backends even when offline. Unreachable Ollama returns HTTP 503 on local discovery and runs. A model's advertised capabilities determine eligibility. Tool quality, image handling and available context still depend on the model and runtime.
 
-For local turns the server supplies a temporary model catalog to Codex and uses the loopback Responses endpoint. It does not edit or depend on an Ollama CLI profile. GGUF models use fewer tools (no subagents, goals, plugins or Node REPL) because the local runner can default to 4,096 tokens. Increase Ollama's context setting if long prompts exceed the runtime limit. Connected app mentions and web search are disabled for local turns. Local inference alone does not isolate the machine from network traffic by tools or MCP servers.
+For local turns the server supplies a temporary model catalog to Codex and uses the loopback Responses endpoint. It does not edit or depend on an Ollama CLI profile. GGUF models use fewer tools (no subagents, goals, plugins or Node REPL) because the local runner can default to 4,096 tokens. Increase Ollama's context setting if long prompts exceed the runtime limit. Local turns support `webSearch: "approved"` when configured. Connected app mentions and provider-hosted search are disabled. Local inference alone does not isolate the machine from network traffic by tools or MCP servers.
 
 ## Set an Ollama context window
 
@@ -451,7 +451,7 @@ Use **GET /v1/skills** for enabled skill names in the app’s default workspace.
 | `serviceTier` | Uses standard speed by default. Select an advertised ID such as `priority` for Fast. Faster tiers may consume more plan usage. |
 | `workspace` | Existing subdirectory or absolute path within the app grant. Omit to use the app root or saved folder. |
 | `sandbox` | `read-only` or `workspace-write` within the app and server limits. |
-| `webSearch` | Request `disabled`, `cached`, `indexed` or `live` for built-in search. Availability depends on the model and workspace policy. |
+| `webSearch` | Use [`approved`](docs/developer-guide.md#approved-web-access) for one OpenAI or Ollama turn on selected sites. Use `disabled` to turn search off. OpenAI also accepts `cached`, `indexed` or `live` for provider-hosted search. Availability depends on the model and workspace policy. |
 | `verbosity` | Request `low`, `medium` or `high` response detail where supported. |
 | `reasoningSummary` | Ask Codex for `auto`, `concise`, `detailed` or `none`. The adapter does not stream private reasoning. |
 | `mode` | Opt into native experimental `plan` or `default` mode. A proposed plan is returned in `plan`. Plan mode cannot be combined with `outputSchema`. |

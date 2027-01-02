@@ -219,7 +219,7 @@ The server sets the maximum access. Each app token selects one directory tree an
 | `read-only` | Read ordinary files in the selected folder. This is the default for the server and app tokens. |
 | `workspace-write` | Read, create, update and delete ordinary files inside the selected folder, subject to OS and CLI restrictions. Requires both a write-enabled server and an explicit write grant for the app. |
 
-No unrestricted mode is available. Local commands have no direct network access. For one turn, [approved web access](docs/developer-guide.md#approved-web-access) can give either provider live search and proxied access to selected sites. Connected services and explicitly approved actions may have broader access. Review [security limitations](SECURITY.md) before choosing folders.
+No unrestricted mode is available. Local commands have no direct network access. [Approved web access](docs/developer-guide.md#approved-web-access) gives either provider live search and proxied access to selected sites. Enable it for one message or explicitly remember it for a conversation with `approvedWeb: true`. Inspect `run.webSearch` and `run.webTools` to see the effective policy and observed activity. Connected services and explicitly approved actions may have broader access. Review [security limitations](SECURITY.md) before choosing folders.
 
 ### Give an app a writable reports folder
 

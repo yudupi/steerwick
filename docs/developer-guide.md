@@ -103,7 +103,7 @@ For a custom port, use `PORT=8790 npm run up` and `PORT=8790 npm run down`. Clie
 Both providers support live lookups through the same opt-in setting. Start with a short list. Stop an existing instance after its runs finish and keep your other startup settings.
 
 ```sh
-STEERWICK_WEB_ALLOW='www.bing.com,news.google.com,en.wikipedia.org,developer.mozilla.org' \
+STEERWICK_WEB_ALLOW='www.bing.com,html.duckduckgo.com,news.google.com,en.wikipedia.org,developer.mozilla.org' \
 STEERWICK_WEB_BLOCK='example.org' \
 npm run up
 ```
@@ -111,8 +111,8 @@ npm run up
 Use comma-separated **exact hostnames or public IP literals**. Add each desired subdomain and redirect destination separately. Omit schemes, paths, wildcards, ports and CIDR ranges. Block entries win, including parent domains of listed hosts. Literal IP rules apply to IP destinations. Block a hostname by name to exclude it regardless of address. Private, loopback and link-local IPs cannot be approved. An empty effective list turns the feature off. Restart after editing either setting.
 
 1. Check `GET /v1/capabilities` for `features.approvedWeb`. Any client with permission to submit a turn can request the configured policy. Clients cannot supply their own list.
-2. In Chat, reload and click the model. Choose **Web search → Approved sites · live** and apply. The chip clears on send. In Swagger, choose **Search approved news sites** under **POST /v1/runs**. For a conversation, send the same `webSearch` value on the message alongside `expectedRevision`. For multipart, put it inside `options`.
-3. Use a fresh request for each lookup. Steering keeps the current policy. Omit manual review and app mentions on approved turns. Requests for approved search when disabled return 403. Conflicting options return 400.
+2. In Chat, click the globe in the composer for **Web · Once**. Choose **Remember for this chat** to keep it on. Click **Web · Chat** to revoke it. In Swagger, choose **Search approved news sites** under **POST /v1/runs**. For a conversation, send the same `webSearch` value on the message alongside `expectedRevision`. For multipart, put it inside `options`.
+3. Choose the policy before sending. Steering keeps the current policy. Omit manual review and app mentions on approved turns. Requests for approved search when disabled return 403. Conflicting options return 400.
 
 ```json
 {
@@ -126,11 +126,30 @@ Use comma-separated **exact hostnames or public IP literals**. Add each desired 
 
 For OpenAI, change `provider` to `openai` and omit the model or choose one from discovery. OpenAI's existing `live` option uses provider-hosted search and does not enable command networking.
 
+### Remember access in one conversation
+
+When both `features.conversationWeb` and `features.approvedWeb` are true, offer a separate opt-in. Send `approvedWeb: true` in `POST /v1/conversations` or use `PATCH /v1/conversations/{id}` with the latest revision, for example
+
+```json
+{ "expectedRevision": 3, "approvedWeb": true }
+```
+
+Future messages that omit `webSearch` request the current approved list. Send `webSearch: "disabled"` on one message to skip search once. To revoke the saved preference, PATCH with `approvedWeb: false` and the current revision. This restores provider defaults. OpenAI's provider-hosted search has separate settings. Changes apply to future runs. Other conversations and standalone runs are unaffected.
+
+### Search results and Activity
+
 | Approved host | Steerwick MCP search source |
 | --- | --- |
 | `www.bing.com` | Web results via RSS |
+| `html.duckduckgo.com` | DuckDuckGo web results |
 | `news.google.com` | News headlines via RSS |
 | `en.wikipedia.org` | Wikipedia title search |
+
+The helper tries the requested source first. On failure or no relevant matches it tries Bing, DuckDuckGo and Google News in that order, skipping unapproved and already attempted engines. Wikipedia requires an explicit reference query. Filtering and ranking use query terms, including explicit tickers and site filters. Search coverage and freshness vary.
+
+The model receives the same report in MCP `structuredContent` and JSON text. `results` contains up to six titles and links plus descriptions, publishers and dates when supplied. `source` identifies a successful engine and `attempts` reports diagnostics. An empty `results` array means no usable matches. For social sentiment, ask for multiple independent dated original posts. Headlines and snippets alone cannot establish it.
+
+Check `run.webSearch` for the effective mode. Inspect SSE `webTool` events and the last 32 completed calls in `run.webTools` for observed tools, status, engine attempts and counts. These records omit raw search queries and results. A completed tool call can have zero matches. Responses, transcripts and Codex threads may contain sources or queries.
 
 Other approved hosts are available to proxy-aware commands such as `curl -fsSL --max-time 15`. Check the exit code before piping output into filters. A result link is not an automatic grant to open that site. Sites can rate-limit or reject requests. The helper uses fixed HTTPS endpoints, no redirects and a bounded response. No additional search key is needed.
 

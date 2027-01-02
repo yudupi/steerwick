@@ -2274,3 +2274,88 @@ test('approved web access is isolated per turn for OpenAI and Ollama', async (t)
     assert.equal(connections.at(-1).turnWeb, null)
   }
 })
+
+for (const provider of ['ollama', 'openai'])
+  test('remember web per conversation, allow one-turn opt out and revoke: ' + provider, async (t) => {
+    const web = { allow: ['news.google.com'], block: [] }
+    const { client, connections } = await fixture(t, { web, early: true, localModels })
+    const chat = await client.createConversation({ provider, persist: true })
+    assert.equal(chat.info.approvedWeb, false)
+    const saved = await chat.update({ approvedWeb: true })
+    const reopened = await client.getConversation(chat.id)
+    assert.equal(reopened.info.approvedWeb, true)
+    await assert.rejects(
+      client.updateConversation(chat.id, { expectedRevision: saved.revision - 1, approvedWeb: false }),
+      { status: 409 },
+    )
+    const first = await reopened.send('search the web')
+    assert.equal(first.webSearch, 'approved')
+    assert.ok(connections.some((c) => c.turnWeb === web))
+    assert.equal(
+      (await reopened.send({ prompt: 'no lookup', webSearch: 'disabled' })).webSearch,
+      'disabled',
+    )
+    assert.equal((await reopened.send('more news')).webSearch, 'approved')
+    await reopened.update({ approvedWeb: false })
+    assert.equal(
+      (await reopened.send('hello')).webSearch,
+      provider === 'ollama' ? 'disabled' : 'default',
+    )
+    assert.equal((await client.createConversation({ provider, persist: true })).info.approvedWeb, false)
+  })
+test('web consent cannot override server policy, and activity excludes all raw MCP payloads', async (t) => {
+  const off = await fixture(t)
+  await assert.rejects(off.client.createConversation({ persist: true, approvedWeb: true }), {
+    status: 403,
+  })
+  const { client, connections, logs } = await fixture(t, {
+    web: { allow: ['news.google.com'], block: [] },
+    localModels,
+  })
+  const chat = await client.createConversation({ persist: true, provider: 'ollama', approvedWeb: true })
+  const { runId } = await chat.startMessage('search the web')
+  const rpc = connections.at(-1)
+  const attempt = { source: 'news', matches: 2, status: 'matched' }
+  const item = {
+    id: 'one',
+    type: 'mcpToolCall',
+    server: 'steerwick_web',
+    tool: 'search',
+    arguments: { source: 'news', query: 'SECRET_QUERY' },
+  }
+  rpc.event('item/started', { item })
+  rpc.event('item/completed', {
+    item: {
+      ...item,
+      status: 'completed',
+      result: {
+        content: [{ text: 'SECRET_BODY' }],
+        structuredContent: {
+          results: [
+            {
+              title: 'SECRET_TITLE',
+              link: 'https://example.org/SECRET_LINK',
+              description: 'SECRET_SNIPPET',
+            },
+          ],
+          guidance: 'SECRET_GUIDANCE',
+          attempts: [
+            { ...attempt, leak: 'SECRET_METADATA' },
+            { source: 'SECRET_ENGINE', status: 'empty', matches: 0 },
+          ],
+        },
+      },
+    },
+  })
+  rpc.complete()
+  const run = await client.getRun(runId)
+  assert.deepEqual(run.webTools, [
+    { tool: 'steerwick_web.search', source: 'news', status: 'completed', attempts: [attempt] },
+  ])
+  const events = (await client.listEvents(runId)).events
+  assert.equal(events.find((e) => e.webTool).webTool.status, 'started')
+  assert.doesNotMatch(
+    JSON.stringify([events, run]) + readFileSync(join(logs, runId + '.jsonl'), 'utf8'),
+    /SECRET_/,
+  )
+})

@@ -36,6 +36,7 @@
     "fflate": "0.8.4",
     "ipaddr.js": "2.5.0",
     "js-yaml": "5.6.1",
+    "parse5": "8.1.1",
     "pdfjs-dist": "6.5.438",
     "saxes": "6.0.0",
     "swagger-ui-dist": "^5.36.0"

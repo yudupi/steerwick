@@ -24,6 +24,7 @@ function inventory(client) {
     if (!path.startsWith('node_modules/') || pkg.dev || pkg.link || (client && !sdk.has(path))) continue
     assert.ok(
       ['MIT', 'ISC', 'BSD-3-Clause', 'Apache-2.0'].includes(pkg.license) ||
+        (path === 'node_modules/entities' && pkg.license === 'BSD-2-Clause') ||
         (path === 'node_modules/argparse' && pkg.license === 'PSF-2.0'),
       'Review license for ' + path,
     )
@@ -42,6 +43,8 @@ function inventory(client) {
       ' |\n'
   }
   if (!client) {
+    for (const name of ['entities', 'parse5'])
+      text += '\n## ' + name + '\n\n' + read('node_modules/' + name + '/LICENSE').trim() + '\n'
     text += '\n## argparse\n\n' + read('node_modules/argparse/LICENSE').trim() + '\n'
     text += '\n## Swagger UI notice\n\n' + read('node_modules/swagger-ui-dist/NOTICE').trim() + '\n'
   }

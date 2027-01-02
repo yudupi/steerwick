@@ -23,9 +23,9 @@ const sameRevision = (chat, expected) => {
     throw conflict('REVISION_CONFLICT', 'Refresh the conversation before trying again.')
 }
 
-function preferences(body, provider, enabled) {
+function preferences(body, provider, enabled, web) {
   const settings = {}
-  for (const field of ['title', 'model', 'effort', 'historyMode', 'contextWindow']) {
+  for (const field of ['title', 'model', 'effort', 'historyMode', 'contextWindow', 'approvedWeb']) {
     if (body[field] !== undefined) settings[field] = body[field]
   }
   if (settings.title !== undefined && !(settings.title = settings.title.trim()))
@@ -34,13 +34,15 @@ function preferences(body, provider, enabled) {
     throw new Problem(400, 'contextWindow is only available for Ollama.')
   if (settings.historyMode === 'transcript' && !enabled)
     throw new Problem(403, 'Transcript storage disabled on this server.', 'TRANSCRIPTS_DISABLED')
+  if (settings.approvedWeb && !web)
+    throw new Problem(403, 'Approved web access is disabled on this server.', 'WEB_DISABLED')
   return settings
 }
 
 // Never expose the internal account, thread binding, sequence counters or PID.
 function view(chat) {
   const { account, threadId, pid, ordinal, seq, ...summary } = chat
-  return { ...summary, canSend: chat.state === 'empty' || chat.state === 'idle' }
+  return { approvedWeb: false, ...summary, canSend: chat.state === 'empty' || chat.state === 'idle' }
 }
 
 // Keep managed turns in their own table in runs.sqlite. A v1.9 writer only
@@ -205,7 +207,7 @@ export class Conversations {
         provider,
         ...policy,
         historyMode: 'metadata',
-        ...preferences(body, provider, this.transcripts),
+        ...preferences(body, provider, this.transcripts, this.runs.web),
         createdAt: now(),
         updatedAt: now(),
         expiresAt: new Date(Date.now() + this.lifetime).toISOString(),
@@ -268,7 +270,7 @@ export class Conversations {
       if (chat.pid) throw busy()
       sameRevision(chat, body.expectedRevision)
       const policy = selectWorkspace(this.runs.policy(client), body, chat)
-      Object.assign(chat, policy, preferences(body, chat.provider, this.transcripts))
+      Object.assign(chat, policy, preferences(body, chat.provider, this.transcripts, this.runs.web))
       for (const field of ['effort', 'contextWindow']) if (chat[field] === null) delete chat[field]
       if (body.historyMode === 'metadata') {
         this.db.prepare('DELETE FROM chat_bodies WHERE chat=?').run(id)
@@ -383,6 +385,7 @@ export class Conversations {
           effort: chat.effort,
           contextWindow: chat.contextWindow,
           sandbox: chat.sandbox,
+          ...(chat.approvedWeb && { webSearch: 'approved' }),
           ...body,
           workspace: chat.workspace,
           provider: chat.provider,

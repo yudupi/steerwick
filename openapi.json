@@ -1982,6 +1982,13 @@
                 "$ref": "#/components/schemas/UpdateConversation"
               },
               "examples": {
+                "rememberWeb": {
+                  "summary": "Remember approved sites for this chat",
+                  "value": {
+                    "expectedRevision": 1,
+                    "approvedWeb": true
+                  }
+                },
                 "rename": {
                   "summary": "Rename the chat",
                   "value": {
@@ -3280,6 +3287,10 @@
               "streaming": {
                 "type": "boolean"
               },
+              "conversationWeb": {
+                "type": "boolean",
+                "description": "Conversation preferences accept approvedWeb. Check approvedWeb separately for current availability."
+              },
               "approvedWeb": {
                 "type": "boolean",
                 "description": "This server allows webSearch=approved on individual turns for either provider."
@@ -3312,6 +3323,7 @@
             },
             "required": [
               "streaming",
+              "conversationWeb",
               "approvedWeb",
               "autoSkills",
               "steering",
@@ -3949,6 +3961,77 @@
           "at"
         ]
       },
+      "WebTool": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "tool": {
+            "type": "string",
+            "enum": [
+              "steerwick_web.search",
+              "provider",
+              "browser",
+              "curl"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "started",
+              "completed",
+              "failed"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "web",
+              "duckduckgo",
+              "news",
+              "reference"
+            ]
+          },
+          "attempts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "web",
+                    "duckduckgo",
+                    "news",
+                    "reference"
+                  ]
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "unavailable",
+                    "empty",
+                    "matched"
+                  ]
+                },
+                "matches": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "source",
+                "status",
+                "matches"
+              ]
+            }
+          }
+        },
+        "required": [
+          "tool",
+          "status"
+        ]
+      },
       "Run": {
         "type": "object",
         "additionalProperties": false,
@@ -4013,6 +4096,25 @@
           "pendingRequests": {
             "type": "integer",
             "minimum": 0
+          },
+          "webSearch": {
+            "type": "string",
+            "enum": [
+              "default",
+              "disabled",
+              "approved",
+              "live",
+              "indexed",
+              "cached"
+            ],
+            "description": "Effective search setting. Only approved enables the Steerwick command proxy. Default delegates hosted search to the provider."
+          },
+          "webTools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WebTool"
+            },
+            "description": "Last 32 completed web tool observations. Results, URLs, commands and queries are omitted. Completion alone does not establish evidence."
           },
           "skillReads": {
             "type": "array",
@@ -4249,6 +4351,20 @@
             "type": "integer",
             "minimum": 0
           },
+          "webSearch": {
+            "type": "string",
+            "enum": [
+              "default",
+              "disabled",
+              "approved",
+              "live",
+              "indexed",
+              "cached"
+            ]
+          },
+          "webTool": {
+            "$ref": "#/components/schemas/WebTool"
+          },
           "skillRead": {
             "$ref": "#/components/schemas/SkillRead",
             "description": "Present on skill.read events. No paths, command text or file contents."
@@ -4338,6 +4454,10 @@
             "pattern": "\\S",
             "description": "Existing directory under the app root. Use a relative subdirectory or an allowed absolute path. No ~ expansion or parent traversal. Omit to inherit the app root or the saved thread directory."
           },
+          "approvedWeb": {
+            "type": "boolean",
+            "description": "Explicitly remember approved sites for this conversation. Off by default. False revokes the preference. A message webSearch overrides it once."
+          },
           "title": {
             "type": "string",
             "minLength": 1,
@@ -4391,6 +4511,10 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 9007199254740991
+          },
+          "approvedWeb": {
+            "type": "boolean",
+            "description": "Explicitly remember approved sites for this conversation. Off by default. False revokes the preference. A message webSearch overrides it once."
           },
           "title": {
             "type": "string",
@@ -4493,6 +4617,10 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 9007199254740991
+          },
+          "approvedWeb": {
+            "type": "boolean",
+            "description": "Explicitly remember approved sites for this conversation. Off by default. False revokes the preference. A message webSearch overrides it once."
           },
           "historyMode": {
             "type": "string",

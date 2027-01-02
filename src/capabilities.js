@@ -74,6 +74,7 @@ export async function capabilities(runs, policy = { sandbox: runs.sandbox }) {
     features: {
       streaming: true,
       approvedWeb: !!runs.web,
+      conversationWeb: true,
       autoSkills: runs.autoSkills === true,
       steering: true,
       uploads: true,

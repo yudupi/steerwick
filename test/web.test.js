@@ -113,9 +113,82 @@ test('search MCP restricts source keys, validates queries, bounds and parses unt
     title: 'News & science',
     link: 'https://example.org',
     source: 'Publisher',
+    description: 'untrusted',
   })
   assert.throws(() => results('web', '<!DOCTYPE rss><rss/>'))
   assert.deepEqual(results('reference', '["a",["A"],[],["https://example.org"]]'), [
     { title: 'A', link: 'https://example.org' },
   ])
+})
+
+test('empty or unrelated search results fall back only within configured sources', async () => {
+  const calls = []
+  const rss = (title) =>
+    '<rss><channel><item><title>' +
+    title +
+    '</title><link>https://example.org</link></item></channel></rss>'
+  const pages = async (url) => {
+    calls.push(url.hostname)
+    if (url.hostname === 'www.bing.com') return rss('FedEx dispatch')
+    if (url.hostname === 'html.duckduckgo.com') throw Error('unavailable')
+    return rss('Cisco CSCO')
+  }
+  const q = { source: 'web', query: 'CSCO stock Twitter sentiment' }
+  const report = await search(q, ['web', 'duckduckgo', 'news'], [], pages)
+  assert.deepEqual(
+    report.attempts.map((a) => a.status),
+    ['empty', 'unavailable', 'matched'],
+  )
+  assert.equal(report.source, 'news')
+  assert.equal(report.results.length, 1)
+  assert.match(report.guidance, /sentiment cannot be determined/)
+  calls.length = 0
+  const site = await search({ ...q, query: 'site:x.com "$CSCO"' }, ['web', 'news'], [], pages)
+  assert.deepEqual(calls, ['www.bing.com', 'news.google.com'])
+  assert.equal(site.results.length, 0)
+  assert.match(site.guidance, /insufficient evidence/)
+})
+test('DuckDuckGo links are decoded and filtered without following any redirects', async () => {
+  const page =
+    '<a href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fx.com%2Ftest%2Fstatus%2F123" class="result__a">Latest <b>CSCO</b> update</a><a class="result__snippet">Other <b>context</b><script>ignored</script></a><a href="javascript:alert()" class="result__a">CSCO</a>'
+  const report = await search(
+    { source: 'duckduckgo', query: 'site:x.com $CSCO' },
+    ['duckduckgo'],
+    [],
+    async () => page,
+  )
+  assert.deepEqual(report.results, [
+    { title: 'Latest CSCO update', link: 'https://x.com/test/status/123', description: 'Other context' },
+  ])
+})
+
+test('Codex clients reading only structuredContent receive the same evidence as text clients', async () => {
+  const request = JSON.stringify({
+    id: 7,
+    method: 'tools/call',
+    params: { name: 'search', arguments: { source: 'web', query: 'Cisco news' } },
+  })
+  const story = {
+    title: 'Cisco announces new switch',
+    link: 'https://example.org/story',
+    pubDate: 'Fri, 01 Jan 2027 12:00:00 GMT',
+    source: 'Publisher',
+    description: 'A new switch for campuses.',
+  }
+  const rss = `<rss><channel><item><title>${story.title}</title><link>${story.link}</link>
+    <source>${story.source}</source><pubDate>${story.pubDate}</pubDate>
+    <description><![CDATA[<p>A new <b>switch</b> for campuses.</p><script>ignored()</script>]]></description>
+    </item></channel></rss>`
+  for (const matched of [true, false]) {
+    const { result } = await serve(request, ['web', 'news'], [], async (url) =>
+      matched && url.hostname === 'news.google.com' ? rss : '<rss/>',
+    )
+    const report = result.structuredContent
+    assert.deepEqual(report, JSON.parse(result.content[0].text))
+    assert.equal(report.attempts.length, 2)
+    assert.equal(report.attempts[1].matches, matched ? 1 : 0)
+    assert.deepEqual(report.results, matched ? [story] : [])
+    assert.equal(report.source, matched ? 'news' : undefined)
+    assert.match(report.guidance, matched ? /dated/ : /insufficient evidence/)
+  }
 })

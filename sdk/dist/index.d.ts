@@ -158,6 +158,8 @@ export declare class SteerwickClient {
         turnId: string;
         interaction?: "none" | "manual";
         pendingRequests?: number;
+        webSearch?: "default" | "disabled" | "approved" | "live" | "indexed" | "cached";
+        webTools?: components["schemas"]["WebTool"][];
         skillReads?: components["schemas"]["SkillRead"][];
         plan?: string;
         persist?: boolean;
@@ -194,6 +196,8 @@ export declare class SteerwickClient {
         turnId: string;
         interaction?: "none" | "manual";
         pendingRequests?: number;
+        webSearch?: "default" | "disabled" | "approved" | "live" | "indexed" | "cached";
+        webTools?: components["schemas"]["WebTool"][];
         skillReads?: components["schemas"]["SkillRead"][];
         plan?: string;
         persist?: boolean;
@@ -238,6 +242,8 @@ export declare class SteerwickClient {
         turnId: string;
         interaction?: "none" | "manual";
         pendingRequests?: number;
+        webSearch?: "default" | "disabled" | "approved" | "live" | "indexed" | "cached";
+        webTools?: components["schemas"]["WebTool"][];
         skillReads?: components["schemas"]["SkillRead"][];
         plan?: string;
         persist?: boolean;
@@ -276,6 +282,8 @@ export declare class SteerwickClient {
         turnId: string;
         interaction?: "none" | "manual";
         pendingRequests?: number;
+        webSearch?: "default" | "disabled" | "approved" | "live" | "indexed" | "cached";
+        webTools?: components["schemas"]["WebTool"][];
         skillReads?: components["schemas"]["SkillRead"][];
         plan?: string;
         persist?: boolean;
@@ -347,6 +355,8 @@ export declare class SteerwickClient {
         turnId: string;
         interaction?: "none" | "manual";
         pendingRequests?: number;
+        webSearch?: "default" | "disabled" | "approved" | "live" | "indexed" | "cached";
+        webTools?: components["schemas"]["WebTool"][];
         skillReads?: components["schemas"]["SkillRead"][];
         plan?: string;
         persist?: boolean;
@@ -388,6 +398,8 @@ export declare class SteerwickClient {
         turnId: string;
         interaction?: "none" | "manual";
         pendingRequests?: number;
+        webSearch?: "default" | "disabled" | "approved" | "live" | "indexed" | "cached";
+        webTools?: components["schemas"]["WebTool"][];
         skillReads?: components["schemas"]["SkillRead"][];
         plan?: string;
         persist?: boolean;

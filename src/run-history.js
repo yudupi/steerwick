@@ -31,6 +31,8 @@ export function metadata(run) {
     'usage',
     'turnUsage',
     'skillReads',
+    'webSearch',
+    'webTools',
     'errorCode',
   ]
   return JSON.stringify(Object.fromEntries(fields.map((key) => [key, run[key]])))

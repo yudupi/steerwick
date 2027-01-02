@@ -47,7 +47,7 @@ export async function classify(token: string, text: string, key: string) {
 }
 ```
 
-For structured output supply `outputSchema`, check success, and consume `result`. Avoid combining it with plan mode. For files send multipart `prompt`, repeated `files` parts and optional JSON `options`. Only reusable upload handles require `uploads:write`. Discover enabled skill names and installed integration IDs for `skills` and `mentions`. Ollama disables connected app mentions and provider-hosted search. Offer `webSearch: "approved"` per turn on either provider only when `features.approvedWeb` is true. Only Ollama accepts `contextWindow`, in tokens up to the selected model's maximum.
+For structured output supply `outputSchema`, check success, and consume `result`. Avoid combining it with plan mode. For files send multipart `prompt`, repeated `files` parts and optional JSON `options`. Only reusable upload handles require `uploads:write`. Discover enabled skill names and installed integration IDs for `skills` and `mentions`. Ollama disables connected app mentions and provider-hosted search. Offer `webSearch: "approved"` per turn on either provider only when `features.approvedWeb` is true. When `features.conversationWeb` is also true, offer a separate explicit opt-in to save `approvedWeb: true` via conversation creation or revision-checked PATCH. Offer revocation (`false`) and a one-message override (`webSearch: "disabled"`). Show `run.webSearch` and `run.webTools` or live `webTool` event metadata. Search attempt counts describe tool activity only. The model receives the actual results, and any social sentiment summary needs verified original posts. Only Ollama accepts `contextWindow`, in tokens up to the selected model's maximum.
 
 ## Managed conversation
 

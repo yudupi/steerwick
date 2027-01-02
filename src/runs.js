@@ -3,7 +3,7 @@ import { checkWorkspace, inside, policyFor, selectWorkspace } from './workspaces
 import { projectRoot } from './paths.js'
 import { recentLimit, runSlots } from './monitor.js'
 import { RunHistory } from './run-history.js'
-import { webGuidance } from './web.js'
+import { webGuidance, webObservation, evidenceRules } from './web.js'
 import { observeSkills } from './skill-access.js'
 import { outputValidator } from './output-schema.js'
 import { QuotaMonitor } from './quota.js'
@@ -82,6 +82,7 @@ class Run {
       executionTimeoutSeconds: context.executionTimeoutSeconds,
       turnUsage: null,
       skillReads: [],
+      webTools: [],
       pendingRequests: 0,
       interaction: context.manual ? 'manual' : 'none',
       ...choice,
@@ -125,6 +126,7 @@ class Run {
       this.context.attempt &&
       (type.startsWith('request.') ||
         type === 'skill.read' ||
+        (type === 'item/completed' && details.webTool) ||
         type === 'run.cancelling' ||
         type === 'run.expiring')
     ) {
@@ -211,6 +213,14 @@ class Run {
           else this.changes.delete(item.id)
         }
         const data = { itemType: item.type, itemId: item.id }
+        const webTool = webObservation(item, method === 'item/completed')
+        if (webTool) {
+          data.webTool = webTool
+          if (method === 'item/completed') {
+            this.info.webTools = [...this.info.webTools.slice(-31), webTool]
+            if (this.saved) this.context.history.save(this.info)
+          }
+        }
         if (typeof item.status === 'string') data.status = item.status
         if (Number.isInteger(item.exitCode)) data.exitCode = item.exitCode
         if (item.type === 'plan' && method === 'item/completed') this.info.plan = item.text
@@ -736,6 +746,7 @@ export class Runs {
             throw new Problem(403, 'Saved thread requires the original account.', 'ACCOUNT_CHANGED')
           const available = models ?? (await catalog(rpc))
           const choice = localChoice ?? select(available, request)
+          choice.webSearch = body.webSearch ?? (local ? 'disabled' : 'default')
           const modalities = available.find((m) => m.id === choice.model).inputModalities
           const expectedProvider = local ? localProvider : 'openai'
           const context = {
@@ -772,6 +783,18 @@ export class Runs {
           const config = {}
           if (body.webSearch) config.web_search = web ? 'disabled' : body.webSearch
           if (web) input[0].text = webGuidance(web) + '\n\n' + input[0].text
+          else if (
+            /\b(?:search the web|live search|latest|current news|tweets?|social updates)\b/i.test(
+              body.prompt,
+            )
+          )
+            input[0].text =
+              evidenceRules +
+              (choice.webSearch === 'disabled'
+                ? ' Search is disabled for this turn. For live requests explain the limitation and ask the user to enable approved sites. Do not try browser or shell workarounds.'
+                : '') +
+              '\n\n' +
+              input[0].text
           if (body.verbosity) config.model_verbosity = body.verbosity
           checkWorkspace(workspace, policy.roots)
           const t = await rpc.call(

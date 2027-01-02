@@ -228,6 +228,11 @@ const schemas = {
     }),
     features: object({
       streaming: bool,
+      conversationWeb: {
+        ...bool,
+        description:
+          'Conversation preferences accept approvedWeb. Check approvedWeb separately for current availability.',
+      },
       approvedWeb: {
         ...bool,
         description: 'This server allows webSearch=approved on individual turns for either provider.',
@@ -386,6 +391,21 @@ const schemas = {
     kind: one('instructions', 'resource'),
     at: time,
   }),
+  WebTool: object(
+    {
+      tool: one('steerwick_web.search', 'provider', 'browser', 'curl'),
+      status: one('started', 'completed', 'failed'),
+      source: one('web', 'duckduckgo', 'news', 'reference'),
+      attempts: array(
+        object({
+          source: one('web', 'duckduckgo', 'news', 'reference'),
+          status: one('unavailable', 'empty', 'matched'),
+          matches: num,
+        }),
+      ),
+    },
+    ['tool', 'status'],
+  ),
   Run: object(
     {
       id: { ...str, format: 'uuid' },
@@ -400,6 +420,16 @@ const schemas = {
       turnId: str,
       interaction,
       pendingRequests: num,
+      webSearch: {
+        ...one('default', 'disabled', 'approved', 'live', 'indexed', 'cached'),
+        description:
+          'Effective search setting. Only approved enables the Steerwick command proxy. Default delegates hosted search to the provider.',
+      },
+      webTools: {
+        ...array(ref('WebTool')),
+        description:
+          'Last 32 completed web tool observations. Results, URLs, commands and queries are omitted. Completion alone does not establish evidence.',
+      },
       skillReads: {
         ...array(ref('SkillRead')),
         description:
@@ -478,6 +508,8 @@ const schemas = {
       serviceTier: str,
       attachments: num,
       skills: num,
+      webSearch: one('default', 'disabled', 'approved', 'live', 'indexed', 'cached'),
+      webTool: ref('WebTool'),
       skillRead: {
         ...ref('SkillRead'),
         description: 'Present on skill.read events. No paths, command text or file contents.',
@@ -499,6 +531,11 @@ const nullable = (schema) => ({ anyOf: [schema, { type: 'null' }] })
 const cursor = { ...str, minLength: 1, maxLength: 2048 }
 const start = schemas.Start.properties
 const defaults = {
+  approvedWeb: {
+    ...bool,
+    description:
+      'Explicitly remember approved sites for this conversation. Off by default. False revokes the preference. A message webSearch overrides it once.',
+  },
   title,
   model: start.model,
   effort: start.effort,
@@ -554,6 +591,7 @@ schemas.Conversation = object(
     workspace: str,
     sandbox,
     contextWindow: tokenWindow,
+    approvedWeb: defaults.approvedWeb,
     historyMode,
     createdAt: time,
     updatedAt: time,
@@ -1310,6 +1348,10 @@ endpoint('patch', chat, 'updateConversation', 'Rename an idle chat or change def
   description:
     'Copy the latest revision into expectedRevision. Send null to clear effort or contextWindow. Changing historyMode to metadata purges stored display text. The original workspace and provider stay fixed.',
   examples: {
+    rememberWeb: {
+      summary: 'Remember approved sites for this chat',
+      value: { expectedRevision: 1, approvedWeb: true },
+    },
     rename: {
       summary: 'Rename the chat',
       value: { expectedRevision: 1, title: 'Offline expense tracker' },

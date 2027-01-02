@@ -859,6 +859,8 @@ export interface components {
             };
             features: {
                 streaming: boolean;
+                /** @description Conversation preferences accept approvedWeb. Check approvedWeb separately for current availability. */
+                conversationWeb: boolean;
                 /** @description This server allows webSearch=approved on individual turns for either provider. */
                 approvedWeb: boolean;
                 /** @description When skills is omitted, eligible installed bundles are readable for native Codex selection. */
@@ -1042,6 +1044,21 @@ export interface components {
             /** Format: date-time */
             at: string;
         };
+        WebTool: {
+            /** @enum {string} */
+            tool: "steerwick_web.search" | "provider" | "browser" | "curl";
+            /** @enum {string} */
+            status: "started" | "completed" | "failed";
+            /** @enum {string} */
+            source?: "web" | "duckduckgo" | "news" | "reference";
+            attempts?: {
+                /** @enum {string} */
+                source: "web" | "duckduckgo" | "news" | "reference";
+                /** @enum {string} */
+                status: "unavailable" | "empty" | "matched";
+                matches: number;
+            }[];
+        };
         Run: {
             /** Format: uuid */
             id: string;
@@ -1070,6 +1087,13 @@ export interface components {
             /** @enum {string} */
             interaction?: "none" | "manual";
             pendingRequests?: number;
+            /**
+             * @description Effective search setting. Only approved enables the Steerwick command proxy. Default delegates hosted search to the provider.
+             * @enum {string}
+             */
+            webSearch?: "default" | "disabled" | "approved" | "live" | "indexed" | "cached";
+            /** @description Last 32 completed web tool observations. Results, URLs, commands and queries are omitted. Completion alone does not establish evidence. */
+            webTools?: components["schemas"]["WebTool"][];
             /** @description First successful structured read per skill this turn. Automatic means no explicit selection was observed. Missing on legacy runs. Reads do not guarantee instruction compliance. */
             skillReads?: components["schemas"]["SkillRead"][];
             plan?: string;
@@ -1138,6 +1162,9 @@ export interface components {
             serviceTier?: string;
             attachments?: number;
             skills?: number;
+            /** @enum {string} */
+            webSearch?: "default" | "disabled" | "approved" | "live" | "indexed" | "cached";
+            webTool?: components["schemas"]["WebTool"];
             /** @description Present on skill.read events. No paths, command text or file contents. */
             skillRead?: components["schemas"]["SkillRead"];
             model?: string;
@@ -1167,6 +1194,8 @@ export interface components {
             provider?: "openai" | "ollama";
             /** @description Existing directory under the app root. Use a relative subdirectory or an allowed absolute path. No ~ expansion or parent traversal. Omit to inherit the app root or the saved thread directory. */
             workspace?: string;
+            /** @description Explicitly remember approved sites for this conversation. Off by default. False revokes the preference. A message webSearch overrides it once. */
+            approvedWeb?: boolean;
             title?: string;
             /** @description Use a selectable id from GET /v1/models?provider=... or omit to use that provider’s default. */
             model?: string;
@@ -1187,6 +1216,8 @@ export interface components {
         };
         UpdateConversation: {
             expectedRevision: number;
+            /** @description Explicitly remember approved sites for this conversation. Off by default. False revokes the preference. A message webSearch overrides it once. */
+            approvedWeb?: boolean;
             title?: string;
             /** @description Use a selectable id from GET /v1/models?provider=... or omit to use that provider’s default. */
             model?: string;
@@ -1215,6 +1246,8 @@ export interface components {
             /** @enum {string} */
             sandbox: "read-only" | "workspace-write";
             contextWindow?: number;
+            /** @description Explicitly remember approved sites for this conversation. Off by default. False revokes the preference. A message webSearch overrides it once. */
+            approvedWeb?: boolean;
             /** @enum {string} */
             historyMode: "metadata" | "transcript";
             /** Format: date-time */

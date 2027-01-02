@@ -202,6 +202,7 @@ class CapabilitiesProviders(TypedDict):
 
 class CapabilitiesFeatures(TypedDict):
     streaming: bool
+    conversationWeb: bool
     approvedWeb: bool
     autoSkills: bool
     steering: bool
@@ -366,6 +367,22 @@ class SkillRead(TypedDict):
     at: str
 
 
+class WebToolAttemptsItem(TypedDict):
+    source: Literal["web", "duckduckgo", "news", "reference"]
+    status: Literal["unavailable", "empty", "matched"]
+    matches: int
+
+
+class _WebToolRequired(TypedDict):
+    tool: Literal["steerwick_web.search", "provider", "browser", "curl"]
+    status: Literal["started", "completed", "failed"]
+
+
+class WebTool(_WebToolRequired, total=False):
+    source: Literal["web", "duckduckgo", "news", "reference"]
+    attempts: list[WebToolAttemptsItem]
+
+
 class _RunRequired(TypedDict):
     id: str
     workspace: str
@@ -387,6 +404,8 @@ class Run(_RunRequired, total=False):
     contextWindow: int
     interaction: Literal["none", "manual"]
     pendingRequests: int
+    webSearch: Literal["default", "disabled", "approved", "live", "indexed", "cached"]
+    webTools: list[WebTool]
     skillReads: list[SkillRead]
     plan: str
     persist: bool
@@ -441,6 +460,8 @@ class Activity(_ActivityRequired, total=False):
     serviceTier: str
     attachments: int
     skills: int
+    webSearch: Literal["default", "disabled", "approved", "live", "indexed", "cached"]
+    webTool: WebTool
     skillRead: SkillRead
     model: str
     effort: str
@@ -469,6 +490,7 @@ class _CreateConversationRequired(TypedDict):
 class CreateConversation(_CreateConversationRequired, total=False):
     provider: Literal["openai", "ollama"]
     workspace: str
+    approvedWeb: bool
     title: str
     model: str
     effort: str
@@ -482,6 +504,7 @@ class _UpdateConversationRequired(TypedDict):
 
 
 class UpdateConversation(_UpdateConversationRequired, total=False):
+    approvedWeb: bool
     title: str
     model: str
     effort: Union[str, None]
@@ -514,6 +537,7 @@ class Conversation(_ConversationRequired, total=False):
     model: str
     effort: str
     contextWindow: int
+    approvedWeb: bool
 
 
 class Conversations(TypedDict):
@@ -647,6 +671,7 @@ class Messages(TypedDict):
 
 
 class ConversationChanges(TypedDict, total=False):
+    approvedWeb: bool
     title: str
     model: str
     effort: Union[str, None]

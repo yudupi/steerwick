@@ -188,6 +188,9 @@ export class SteerwickClient {
         const started = await this.startRun(body);
         return this.wait(started.id, signal);
     }
+    async getRunActivity(id, signal) {
+        return unpack(await this.api.GET('/v1/runs/{id}/activity', { params: { path: { id } }, signal }));
+    }
     async getRun(id, signal) {
         return unpack(await this.api.GET('/v1/runs/{id}', { params: { path: { id } }, signal }));
     }

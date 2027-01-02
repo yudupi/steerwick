@@ -228,6 +228,7 @@ const schemas = {
     }),
     features: object({
       streaming: bool,
+      runActivity: bool,
       conversationWeb: {
         ...bool,
         description:
@@ -391,6 +392,38 @@ const schemas = {
     kind: one('instructions', 'resource'),
     at: time,
   }),
+  SearchResult: object({ title: str, link: str, source: str, pubDate: str, description: str }, [
+    'title',
+    'link',
+  ]),
+  ActivityCall: object(
+    {
+      kind: str,
+      status: str,
+      startedAt: time,
+      finishedAt: time,
+      durationMs: num,
+      name: str,
+      arguments: str,
+      command: str,
+      cwd: str,
+      exitCode: { type: 'integer' },
+      output: str,
+      engine: str,
+      sources: array(ref('SearchResult')),
+    },
+    ['kind', 'status', 'startedAt'],
+  ),
+  RunActivity: object({
+    runId: uuid,
+    workspace: str,
+    sandbox,
+    finished: bool,
+    retention: one('memory', 'transcript', 'unavailable'),
+    inspectTools: bool,
+    truncated: bool,
+    calls: array(ref('ActivityCall')),
+  }),
   WebTool: object(
     {
       tool: one('steerwick_web.search', 'provider', 'browser', 'curl'),
@@ -531,6 +564,11 @@ const nullable = (schema) => ({ anyOf: [schema, { type: 'null' }] })
 const cursor = { ...str, minLength: 1, maxLength: 2048 }
 const start = schemas.Start.properties
 const defaults = {
+  inspectTools: {
+    ...bool,
+    description:
+      'Capture bounded tool inputs, commands and outputs for future runs. May contain sensitive data. Off by default. With transcript history, also retain activity on disk. Turning off purges retained details.',
+  },
   approvedWeb: {
     ...bool,
     description:
@@ -591,6 +629,7 @@ schemas.Conversation = object(
     workspace: str,
     sandbox,
     contextWindow: tokenWindow,
+    inspectTools: defaults.inspectTools,
     approvedWeb: defaults.approvedWeb,
     historyMode,
     createdAt: time,
@@ -705,6 +744,7 @@ const scopes = {
   deleteUpload: 'uploads:write',
   listRuns: 'runs:read',
   getRun: 'runs:read',
+  getRunActivity: ['runs:read', 'conversations:read'],
   startRun: 'runs:create',
   steerRun: 'runs:steer',
   cancelRun: 'runs:cancel',
@@ -1229,6 +1269,17 @@ paths['/v1/runs'].post.parameters.push({
 })
 paths['/v1/runs'].post.responses[200] = response('RunResponse')
 endpoint('get', '/v1/runs', 'listRuns', 'List recent runs, newest first', 'Runs')
+endpoint(
+  'get',
+  run + '/activity',
+  'getRunActivity',
+  'Inspect returned sources and optional tool details',
+  'RunActivity',
+  {
+    description:
+      'Loads the last 64 observed calls within 128 KiB. Approved search results are leads, not citations. Enable inspectTools on the conversation to capture commands and tool output. Only enabled transcript conversations retain details after restart. Treat all returned data as sensitive and untrusted.',
+  },
+)
 endpoint('get', run, 'getRun', 'Check progress and read the final answer', 'Run')
 endpoint('get', run + '/requests', 'listRequests', 'Review pending approvals or questions', 'Requests', {
   description:

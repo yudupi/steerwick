@@ -648,6 +648,8 @@ The database stores normalized quota readings under a hashed account key. It exc
 
 Up to 100 recent runs and 4,000 events per run are held in memory. Restarting clears these results. With `persist: true`, Steerwick saves run metadata in `<state>/runs.sqlite`. Restored run records have `restored: true` and lack previous text and event replay. Unfinished saved work can become `interrupted` after shutdown or detection of an exited worker service. Steerwick never replays a command or restores approval grants. Only the latest saved turn can be continued. Deleting it does not reopen an older turn.
 
+**[Inspect run activity](docs/developer-guide.md#inspect-run-activity)** with `GET /v1/runs/{id}/activity`. Approved search results include links and available snippets. Set `inspectTools: true` on a trusted conversation to capture commands, tool arguments and output. Combining this with transcript storage saves those details locally.
+
 **Managed conversations** also store titles, preferences and message metadata. Choose `historyMode: "transcript"` to retain display text in Steerwick. This adds a private copy of prompts, accepted steering input and final replies. Codex can retain its own thread with messages, attachments and tool activity in either history mode. [Review retention, purge and deletion](docs/conversations.md#retention-and-deletion) before saving sensitive content.
 
 Saved records include the physical workspace and sandbox mode. The [configuration reference](docs/developer-guide.md#configure-the-server) covers startup commands, custom ports and client settings.

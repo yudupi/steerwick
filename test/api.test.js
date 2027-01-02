@@ -2359,3 +2359,177 @@ test('web consent cannot override server policy, and activity excludes all raw M
     /SECRET_/,
   )
 })
+
+test('inspection is separate, owner scoped, bounded, retained only with consent and purged on revocation', async (t) => {
+  const { client, connections, runs, logs, access, baseUrl } = await fixture(t, {
+    localModels,
+    web: { allow: ['news.google.com'], block: [] },
+  })
+  assert.equal((await client.getCapabilities()).features.runActivity, true)
+  const chat = await client.createConversation({
+    persist: true,
+    provider: 'ollama',
+    inspectTools: true,
+    approvedWeb: true,
+    historyMode: 'transcript',
+  })
+  const { runId } = await chat.startMessage('test')
+  const rpc = connections.at(-1)
+  const command = {
+    id: 'one',
+    type: 'commandExecution',
+    cwd: logs,
+    command: 'echo PRIVATE_COMMAND --token hide_me',
+  }
+  rpc.event('item/started', { item: command })
+  const live = await client.getRunActivity(runId)
+  assert.equal(live.retention, 'memory')
+  assert.match(live.calls[0].command, /PRIVATE_COMMAND/)
+  rpc.event('item/commandExecution/outputDelta', {
+    itemId: 'one',
+    delta: 'PRIVATE_OUTPUT Bearer test_credential',
+  })
+  rpc.event('item/completed', { item: { ...command, status: 'completed', exitCode: 0 } })
+  rpc.event('item/completed', {
+    item: {
+      id: 'two',
+      type: 'mcpToolCall',
+      server: 'demo',
+      tool: 'tool',
+      arguments: { password: 'secretValue', test: 'PRIVATE_ARG' },
+      result: { content: [{ type: 'text', text: 'PRIVATE_RESULT' }] },
+    },
+  })
+  rpc.event('item/completed', {
+    item: {
+      id: 'three',
+      type: 'mcpToolCall',
+      server: 'steerwick_web',
+      tool: 'search',
+      arguments: { query: 'PRIVATE_SEARCH' },
+      result: {
+        structuredContent: {
+          source: 'news',
+          results: [
+            {
+              title: 'PRIVATE_TITLE',
+              link: 'https://example.org/path',
+              description: 'PRIVATE_SNIPPET',
+              source: 'Publisher',
+            },
+            { title: 'unsafe', link: 'javascript:alert(1)' },
+            { title: 'credentials', link: 'https://user:pass@example.com' },
+          ],
+        },
+      },
+    },
+  })
+  rpc.complete()
+  const trace = await client.getRunActivity(runId)
+  assert.equal(trace.retention, 'transcript')
+  assert.equal(trace.calls.length, 3)
+  assert.equal(trace.calls[0].exitCode, 0)
+  assert.match(trace.calls[0].output, /PRIVATE_OUTPUT/)
+  assert.equal(trace.calls[1].name, 'demo.tool')
+  assert.match(trace.calls[1].arguments, /PRIVATE_ARG/)
+  assert.match(trace.calls[1].output, /PRIVATE_RESULT/)
+  assert.equal(trace.calls[2].sources.length, 1)
+  assert.equal(trace.calls[2].sources[0].description, 'PRIVATE_SNIPPET')
+  assert.doesNotMatch(JSON.stringify(trace), /hide_me|test_credential|secretValue/)
+  const general =
+    JSON.stringify([
+      await client.listRuns(),
+      await client.getRun(runId),
+      await client.listEvents(runId),
+    ]) + readFileSync(join(logs, runId + '.jsonl'), 'utf8')
+  assert.doesNotMatch(general, /PRIVATE_/)
+  const scoped = new SteerwickClient({
+    baseUrl,
+    token: access.create('reader', ['runs:read', 'conversations:read']).token,
+  })
+  await assert.rejects(scoped.getRunActivity(runId), { status: 404 })
+  const restricted = new SteerwickClient({
+    baseUrl,
+    token: access.create('limited', ['runs:read']).token,
+  })
+  await assert.rejects(restricted.getRunActivity(runId), { status: 403 })
+  runs.records.delete(runId)
+  assert.deepEqual(await client.getRunActivity(runId), trace)
+  await (await client.getConversation(chat.id)).update({ inspectTools: false })
+  assert.equal((await client.getRunActivity(runId)).retention, 'unavailable')
+  assert.equal(runs.history.db.prepare('SELECT count(*) as n FROM chat_activity').get().n, 0)
+})
+test('default search evidence is in memory without command capture, including with transcript history', async (t) => {
+  const { client, runs, connections } = await fixture(t, {
+    localModels,
+    web: { allow: ['news.google.com'], block: [] },
+  })
+  const chat = await client.createConversation({
+    persist: true,
+    provider: 'ollama',
+    historyMode: 'transcript',
+    approvedWeb: true,
+  })
+  const { runId } = await chat.startMessage('search')
+  const rpc = connections.at(-1)
+  rpc.event('item/completed', {
+    item: { id: 'one', type: 'commandExecution', command: 'PRIVATE_COMMAND' },
+  })
+  rpc.event('item/completed', {
+    item: {
+      id: 'two',
+      type: 'mcpToolCall',
+      server: 'steerwick_web',
+      tool: 'search',
+      arguments: { query: 'PRIVATE_QUERY' },
+      result: {
+        structuredContent: { source: 'news', results: [{ title: 'News', link: 'https://example.org' }] },
+      },
+    },
+  })
+  rpc.complete()
+  const data = await client.getRunActivity(runId)
+  assert.equal(data.retention, 'memory')
+  assert.equal(data.calls.length, 1)
+  assert.equal(data.calls[0].sources[0].title, 'News')
+  assert.doesNotMatch(JSON.stringify(data), /PRIVATE_/)
+  runs.records.delete(runId)
+  assert.equal((await client.getRunActivity(runId)).retention, 'unavailable')
+})
+
+test('inspection evicts oversized data, excludes reasoning, and cannot be restored after switching history off', async (t) => {
+  const { client, connections, runs } = await fixture(t, { localModels })
+  const chat = await client.createConversation({
+    persist: true,
+    provider: 'ollama',
+    inspectTools: true,
+    historyMode: 'transcript',
+  })
+  const { runId } = await chat.startMessage('test')
+  const rpc = connections.at(-1)
+  for (let i = 0; i < 70; i++)
+    rpc.event('item/completed', {
+      item: {
+        id: String(i),
+        type: 'commandExecution',
+        command: 'printf ' + i,
+        aggregatedOutput: 'x'.repeat(9000),
+      },
+    })
+  rpc.event('item/completed', { item: { id: 'opaque', type: 'reasoning', text: 'PRIVATE_REASONING' } })
+  rpc.complete()
+  const result = await client.getRunActivity(runId)
+  assert.equal(result.truncated, true)
+  assert.equal(result.finished, true)
+  assert.equal(result.sandbox, 'read-only')
+  assert.ok(Buffer.byteLength(JSON.stringify(result.calls)) <= 128 * 1024)
+  assert.match(result.calls.at(-1).output, /truncated/)
+  assert.equal(result.calls.at(-1).command, 'printf 69')
+  assert.doesNotMatch(JSON.stringify(result), /PRIVATE_REASONING/)
+  const reopened = await client.getConversation(chat.id)
+  await reopened.update({ historyMode: 'metadata' })
+  assert.equal((await client.getRunActivity(runId)).retention, 'unavailable')
+  await reopened.update({ historyMode: 'transcript' })
+  assert.equal((await client.getRunActivity(runId)).retention, 'unavailable')
+  assert.equal(runs.history.db.prepare('SELECT count(*) as n FROM chat_activity').get().n, 0)
+})

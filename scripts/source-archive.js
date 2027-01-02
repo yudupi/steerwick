@@ -43,6 +43,7 @@ const files = [
   'openapi.json',
   ...[
     'access',
+    'activity',
     'capabilities',
     'codex',
     'conversations',

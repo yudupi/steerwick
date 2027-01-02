@@ -25,7 +25,15 @@ const sameRevision = (chat, expected) => {
 
 function preferences(body, provider, enabled, web) {
   const settings = {}
-  for (const field of ['title', 'model', 'effort', 'historyMode', 'contextWindow', 'approvedWeb']) {
+  for (const field of [
+    'title',
+    'model',
+    'effort',
+    'historyMode',
+    'contextWindow',
+    'approvedWeb',
+    'inspectTools',
+  ]) {
     if (body[field] !== undefined) settings[field] = body[field]
   }
   if (settings.title !== undefined && !(settings.title = settings.title.trim()))
@@ -41,8 +49,13 @@ function preferences(body, provider, enabled, web) {
 
 // Never expose the internal account, thread binding, sequence counters or PID.
 function view(chat) {
-  const { account, threadId, pid, ordinal, seq, ...summary } = chat
-  return { approvedWeb: false, ...summary, canSend: chat.state === 'empty' || chat.state === 'idle' }
+  const { account, threadId, pid, ordinal, seq, activityEpoch, ...summary } = chat
+  return {
+    inspectTools: false,
+    approvedWeb: false,
+    ...summary,
+    canSend: chat.state === 'empty' || chat.state === 'idle',
+  }
 }
 
 // Keep managed turns in their own table in runs.sqlite. A v1.9 writer only
@@ -70,6 +83,12 @@ export class Conversations {
         id TEXT PRIMARY KEY, chat TEXT NOT NULL REFERENCES conversations ON DELETE CASCADE,
         info TEXT NOT NULL, finished INTEGER
       );
+      CREATE TABLE IF NOT EXISTS chat_activity (
+        run TEXT PRIMARY KEY REFERENCES managed_runs ON DELETE CASCADE,
+        chat TEXT NOT NULL REFERENCES conversations ON DELETE CASCADE,
+        client TEXT NOT NULL, created INTEGER NOT NULL, size INTEGER NOT NULL, body TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS activity_by_client ON chat_activity(client,created);
       CREATE INDEX IF NOT EXISTS managed_by_chat ON managed_runs(chat,finished);
       CREATE TABLE IF NOT EXISTS chat_messages (
         chat TEXT NOT NULL REFERENCES conversations ON DELETE CASCADE, seq INTEGER NOT NULL,
@@ -270,6 +289,13 @@ export class Conversations {
       if (chat.pid) throw busy()
       sameRevision(chat, body.expectedRevision)
       const policy = selectWorkspace(this.runs.policy(client), body, chat)
+      if (
+        (chat.inspectTools && body.inspectTools === false) ||
+        (chat.historyMode === 'transcript' && body.historyMode === 'metadata')
+      ) {
+        this.db.prepare('DELETE FROM chat_activity WHERE chat=?').run(id)
+        chat.activityEpoch = randomUUID()
+      }
       Object.assign(chat, policy, preferences(body, chat.provider, this.transcripts, this.runs.web))
       for (const field of ['effort', 'contextWindow']) if (chat[field] === null) delete chat[field]
       if (body.historyMode === 'metadata') {
@@ -536,11 +562,38 @@ export class Conversations {
       .run(metadata(info), Date.now(), info.id)
     this.write(chat)
   }
-  settle(info, client, confirmed) {
+  readActivity(chat, id) {
+    if (!this.transcripts || !chat.inspectTools || chat.historyMode !== 'transcript') return
+    const row = this.db
+      .prepare('SELECT body FROM chat_activity WHERE run=? AND chat=? AND created>=?')
+      .get(id, chat.id, Date.now() - this.lifetime)
+    if (row) return JSON.parse(row.body)
+  }
+  settle(info, client, confirmed, activity) {
     // Checkpoint before notifying listeners of the terminal event.
-    this.tx(() =>
-      this.finish(this.active(info), { ...info, lastEventId: info.lastEventId + 1 }, confirmed, client),
-    )
+    this.tx(() => {
+      const chat = this.active(info)
+      this.finish(chat, { ...info, lastEventId: info.lastEventId + 1 }, confirmed, client)
+      if (
+        !this.transcripts ||
+        !activity?.inspectTools ||
+        !chat.inspectTools ||
+        chat.historyMode !== 'transcript'
+      )
+        return
+      const body = JSON.stringify(activity)
+      this.db
+        .prepare('INSERT INTO chat_activity VALUES (?,?,?,?,?,?)')
+        .run(info.id, chat.id, client, Date.now(), Buffer.byteLength(body), body)
+      // Bound inspection storage independently of the transcript budget.
+      this.db
+        .prepare(
+          `DELETE FROM chat_activity WHERE run IN
+        (SELECT run FROM (SELECT run,sum(size) OVER (ORDER BY created DESC,rowid DESC) AS total
+          FROM chat_activity WHERE client=?) WHERE total>?)`,
+        )
+        .run(client, 16 * MiB)
+    })
   }
   async steer(client, id, { expectedRunId, ...body }) {
     const chat = this.load(id, client)
@@ -635,6 +688,7 @@ export class Conversations {
           this.write(chat)
         }
       }
+      this.db.prepare('DELETE FROM chat_activity WHERE created<?').run(cutoff)
       this.db.prepare('DELETE FROM conversations WHERE pid IS NULL AND expires<=?').run(now())
       this.db.prepare('DELETE FROM chat_retries WHERE expires<=?').run(Date.now())
       this.db

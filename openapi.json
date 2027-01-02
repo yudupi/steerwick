@@ -1304,6 +1304,62 @@
         "x-required-scope": "runs:read"
       }
     },
+    "/v1/runs/{id}/activity": {
+      "get": {
+        "operationId": "getRunActivity",
+        "summary": "Inspect returned sources and optional tool details",
+        "description": "Loads the last 64 observed calls within 128 KiB. Approved search results are leads, not citations. Enable inspectTools on the conversation to capture commands and tool output. Only enabled transcript conversations retain details after restart. Treat all returned data as sensitive and untrusted.\n\nRequires `runs:read` and `conversations:read`. Runs and uploads belong to the calling client.",
+        "tags": [
+          "Runs"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "RunActivity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunActivity"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Minimum delay in seconds when a retry is appropriate.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": [
+          "runs:read",
+          "conversations:read"
+        ]
+      }
+    },
     "/v1/runs/{id}/requests": {
       "get": {
         "operationId": "listRequests",
@@ -3287,6 +3343,9 @@
               "streaming": {
                 "type": "boolean"
               },
+              "runActivity": {
+                "type": "boolean"
+              },
               "conversationWeb": {
                 "type": "boolean",
                 "description": "Conversation preferences accept approvedWeb. Check approvedWeb separately for current availability."
@@ -3323,6 +3382,7 @@
             },
             "required": [
               "streaming",
+              "runActivity",
               "conversationWeb",
               "approvedWeb",
               "autoSkills",
@@ -3961,6 +4021,140 @@
           "at"
         ]
       },
+      "SearchResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "link": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "pubDate": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "link"
+        ]
+      },
+      "ActivityCall": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finishedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "durationMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "arguments": {
+            "type": "string"
+          },
+          "command": {
+            "type": "string"
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "exitCode": {
+            "type": "integer"
+          },
+          "output": {
+            "type": "string"
+          },
+          "engine": {
+            "type": "string"
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SearchResult"
+            }
+          }
+        },
+        "required": [
+          "kind",
+          "status",
+          "startedAt"
+        ]
+      },
+      "RunActivity": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "workspace": {
+            "type": "string"
+          },
+          "sandbox": {
+            "type": "string",
+            "enum": [
+              "read-only",
+              "workspace-write"
+            ]
+          },
+          "finished": {
+            "type": "boolean"
+          },
+          "retention": {
+            "type": "string",
+            "enum": [
+              "memory",
+              "transcript",
+              "unavailable"
+            ]
+          },
+          "inspectTools": {
+            "type": "boolean"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "calls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActivityCall"
+            }
+          }
+        },
+        "required": [
+          "runId",
+          "workspace",
+          "sandbox",
+          "finished",
+          "retention",
+          "inspectTools",
+          "truncated",
+          "calls"
+        ]
+      },
       "WebTool": {
         "type": "object",
         "additionalProperties": false,
@@ -4454,6 +4648,10 @@
             "pattern": "\\S",
             "description": "Existing directory under the app root. Use a relative subdirectory or an allowed absolute path. No ~ expansion or parent traversal. Omit to inherit the app root or the saved thread directory."
           },
+          "inspectTools": {
+            "type": "boolean",
+            "description": "Capture bounded tool inputs, commands and outputs for future runs. May contain sensitive data. Off by default. With transcript history, also retain activity on disk. Turning off purges retained details."
+          },
           "approvedWeb": {
             "type": "boolean",
             "description": "Explicitly remember approved sites for this conversation. Off by default. False revokes the preference. A message webSearch overrides it once."
@@ -4511,6 +4709,10 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 9007199254740991
+          },
+          "inspectTools": {
+            "type": "boolean",
+            "description": "Capture bounded tool inputs, commands and outputs for future runs. May contain sensitive data. Off by default. With transcript history, also retain activity on disk. Turning off purges retained details."
           },
           "approvedWeb": {
             "type": "boolean",
@@ -4617,6 +4819,10 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 9007199254740991
+          },
+          "inspectTools": {
+            "type": "boolean",
+            "description": "Capture bounded tool inputs, commands and outputs for future runs. May contain sensitive data. Off by default. With transcript history, also retain activity on disk. Turning off purges retained details."
           },
           "approvedWeb": {
             "type": "boolean",

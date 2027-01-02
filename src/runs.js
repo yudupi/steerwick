@@ -3,6 +3,7 @@ import { checkWorkspace, inside, policyFor, selectWorkspace } from './workspaces
 import { projectRoot } from './paths.js'
 import { recentLimit, runSlots } from './monitor.js'
 import { RunHistory } from './run-history.js'
+import { Activity } from './activity.js'
 import { webGuidance, webObservation, evidenceRules } from './web.js'
 import { observeSkills } from './skill-access.js'
 import { outputValidator } from './output-schema.js'
@@ -66,6 +67,7 @@ class Run {
   early = []
   changes = new Map()
   constructor(rpc, folder, choice, threadId, context, persist) {
+    this.activity = new Activity(!!context.attempt?.chat.inspectTools, choice.webSearch === 'approved')
     this.context = context
     this.rpc = rpc
     this.info = {
@@ -212,6 +214,7 @@ class Run {
           if (method === 'item/started') this.changes.set(item.id, item.changes)
           else this.changes.delete(item.id)
         }
+        this.activity.observe(item, method === 'item/completed')
         const data = { itemType: item.type, itemId: item.id }
         const webTool = webObservation(item, method === 'item/completed')
         if (webTool) {
@@ -249,6 +252,7 @@ class Run {
         break
       case 'item/commandExecution/outputDelta':
       case 'item/fileChange/outputDelta':
+        this.activity.delta(p.itemId, p.delta)
         this.record(method, { itemId: p.itemId, characters: p.delta.length })
         break
       case 'error':
@@ -316,10 +320,16 @@ class Run {
     this.changes.clear()
     Object.assign(this.info, { status, finishedAt: now() })
     if (error) this.info.error = error
+    this.activity.pending.clear()
     const { attempt, conversations, clientId } = this.context
     if (attempt?.dispatched) {
       try {
-        conversations.settle(this.info, clientId, !!this.confirmed && !this.checkpointFailed)
+        conversations.settle(
+          this.info,
+          clientId,
+          !!this.confirmed && !this.checkpointFailed,
+          this.activity.snapshot(),
+        )
       } catch {
         this.info.status = 'failed'
         this.info.errorCode = 'CHECKPOINT_FAILED'
@@ -866,6 +876,31 @@ export class Runs {
     if (saved && this.policy(client).roots.some((root) => inside(root, saved.info.workspace)))
       return archived(saved)
     throw new Problem(404, 'Run not found.')
+  }
+  getActivity(id, client = 'owner') {
+    const run = this.get(id, client)
+    const info = run.info
+    const base = {
+      runId: id,
+      workspace: info.workspace,
+      sandbox: info.sandbox,
+      finished: !!info.finishedAt,
+    }
+    const unavailable = {
+      ...base,
+      retention: 'unavailable',
+      inspectTools: false,
+      truncated: false,
+      calls: [],
+    }
+    if (info.conversationId) {
+      const chat = this.conversations.load(info.conversationId, client)
+      const stored = this.conversations.readActivity(chat, id)
+      if (stored) return { ...base, retention: 'transcript', ...stored }
+      if (run.context.attempt?.chat.activityEpoch !== chat.activityEpoch) return unavailable
+    }
+    if (!run.activity) return unavailable
+    return { ...base, retention: 'memory', ...run.activity.snapshot() }
   }
   list(client = 'owner') {
     const clientId = client.id ?? client

@@ -388,6 +388,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/runs/{id}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Inspect returned sources and optional tool details
+         * @description Loads the last 64 observed calls within 128 KiB. Approved search results are leads, not citations. Enable inspectTools on the conversation to capture commands and tool output. Only enabled transcript conversations retain details after restart. Treat all returned data as sensitive and untrusted.
+         *
+         *     Requires `runs:read` and `conversations:read`. Runs and uploads belong to the calling client.
+         */
+        get: operations["getRunActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/runs/{id}/requests": {
         parameters: {
             query?: never;
@@ -858,6 +880,7 @@ export interface components {
             };
             features: {
                 streaming: boolean;
+                runActivity: boolean;
                 /** @description Conversation preferences accept approvedWeb. Check approvedWeb separately for current availability. */
                 conversationWeb: boolean;
                 /** @description This server allows webSearch=approved on individual turns for either provider. */
@@ -1043,6 +1066,43 @@ export interface components {
             /** Format: date-time */
             at: string;
         };
+        SearchResult: {
+            title: string;
+            link: string;
+            source?: string;
+            pubDate?: string;
+            description?: string;
+        };
+        ActivityCall: {
+            kind: string;
+            status: string;
+            /** Format: date-time */
+            startedAt: string;
+            /** Format: date-time */
+            finishedAt?: string;
+            durationMs?: number;
+            name?: string;
+            arguments?: string;
+            command?: string;
+            cwd?: string;
+            exitCode?: number;
+            output?: string;
+            engine?: string;
+            sources?: components["schemas"]["SearchResult"][];
+        };
+        RunActivity: {
+            /** Format: uuid */
+            runId: string;
+            workspace: string;
+            /** @enum {string} */
+            sandbox: "read-only" | "workspace-write";
+            finished: boolean;
+            /** @enum {string} */
+            retention: "memory" | "transcript" | "unavailable";
+            inspectTools: boolean;
+            truncated: boolean;
+            calls: components["schemas"]["ActivityCall"][];
+        };
         WebTool: {
             /** @enum {string} */
             tool: "steerwick_web.search" | "provider" | "browser" | "curl";
@@ -1193,6 +1253,8 @@ export interface components {
             provider?: "openai" | "ollama";
             /** @description Existing directory under the app root. Use a relative subdirectory or an allowed absolute path. No ~ expansion or parent traversal. Omit to inherit the app root or the saved thread directory. */
             workspace?: string;
+            /** @description Capture bounded tool inputs, commands and outputs for future runs. May contain sensitive data. Off by default. With transcript history, also retain activity on disk. Turning off purges retained details. */
+            inspectTools?: boolean;
             /** @description Explicitly remember approved sites for this conversation. Off by default. False revokes the preference. A message webSearch overrides it once. */
             approvedWeb?: boolean;
             title?: string;
@@ -1215,6 +1277,8 @@ export interface components {
         };
         UpdateConversation: {
             expectedRevision: number;
+            /** @description Capture bounded tool inputs, commands and outputs for future runs. May contain sensitive data. Off by default. With transcript history, also retain activity on disk. Turning off purges retained details. */
+            inspectTools?: boolean;
             /** @description Explicitly remember approved sites for this conversation. Off by default. False revokes the preference. A message webSearch overrides it once. */
             approvedWeb?: boolean;
             title?: string;
@@ -1245,6 +1309,8 @@ export interface components {
             /** @enum {string} */
             sandbox: "read-only" | "workspace-write";
             contextWindow?: number;
+            /** @description Capture bounded tool inputs, commands and outputs for future runs. May contain sensitive data. Off by default. With transcript history, also retain activity on disk. Turning off purges retained details. */
+            inspectTools?: boolean;
             /** @description Explicitly remember approved sites for this conversation. Off by default. False revokes the preference. A message webSearch overrides it once. */
             approvedWeb?: boolean;
             /** @enum {string} */
@@ -2125,6 +2191,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */
+            default: {
+                headers: {
+                    /** @description Minimum delay in seconds when a retry is appropriate. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getRunActivity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description RunActivity */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunActivity"];
                 };
             };
             /** @description 400 invalid input, 401 local token required, 403 scope, login or origin rejected, 404 unknown resource, 409 conflict or uncertain start, 410 expired run or cursor, 429 request rate, capacity or allowance, 5xx backend failure. Check code and honor Retry-After when supplied. */

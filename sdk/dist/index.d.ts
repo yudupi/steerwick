@@ -229,6 +229,16 @@ export declare class SteerwickClient {
     /** Submit files directly without creating reusable upload IDs. */
     startRunWithFiles(body: Start, files: readonly File[], query?: operations['startRun']['parameters']['query'], request?: StartOptions): Promise<RunResponse>;
     run(body: Start, signal?: AbortSignal): Promise<Run>;
+    getRunActivity(id: string, signal?: AbortSignal): Promise<{
+        runId: string;
+        workspace: string;
+        sandbox: "read-only" | "workspace-write";
+        finished: boolean;
+        retention: "memory" | "transcript" | "unavailable";
+        inspectTools: boolean;
+        truncated: boolean;
+        calls: components["schemas"]["ActivityCall"][];
+    }>;
     getRun(id: string, signal?: AbortSignal): Promise<{
         id: string;
         conversationId?: string;

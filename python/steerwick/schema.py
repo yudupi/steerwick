@@ -22,6 +22,7 @@ OPERATIONS = {
     "deleteUpload": ("DELETE", "/v1/uploads/{id}"),
     "startRun": ("POST", "/v1/runs"),
     "listRuns": ("GET", "/v1/runs"),
+    "getRunActivity": ("GET", "/v1/runs/{id}/activity"),
     "listRequests": ("GET", "/v1/runs/{id}/requests"),
     "respondToRequest": ("POST", "/v1/runs/{id}/requests/{requestId}/respond"),
     "steerRun": ("POST", "/v1/runs/{id}/steer"),
@@ -202,6 +203,7 @@ class CapabilitiesProviders(TypedDict):
 
 class CapabilitiesFeatures(TypedDict):
     streaming: bool
+    runActivity: bool
     conversationWeb: bool
     approvedWeb: bool
     autoSkills: bool
@@ -367,6 +369,47 @@ class SkillRead(TypedDict):
     at: str
 
 
+class _SearchResultRequired(TypedDict):
+    title: str
+    link: str
+
+
+class SearchResult(_SearchResultRequired, total=False):
+    source: str
+    pubDate: str
+    description: str
+
+
+class _ActivityCallRequired(TypedDict):
+    kind: str
+    status: str
+    startedAt: str
+
+
+class ActivityCall(_ActivityCallRequired, total=False):
+    finishedAt: str
+    durationMs: int
+    name: str
+    arguments: str
+    command: str
+    cwd: str
+    exitCode: int
+    output: str
+    engine: str
+    sources: list[SearchResult]
+
+
+class RunActivity(TypedDict):
+    runId: str
+    workspace: str
+    sandbox: Literal["read-only", "workspace-write"]
+    finished: bool
+    retention: Literal["memory", "transcript", "unavailable"]
+    inspectTools: bool
+    truncated: bool
+    calls: list[ActivityCall]
+
+
 class WebToolAttemptsItem(TypedDict):
     source: Literal["web", "duckduckgo", "news", "reference"]
     status: Literal["unavailable", "empty", "matched"]
@@ -490,6 +533,7 @@ class _CreateConversationRequired(TypedDict):
 class CreateConversation(_CreateConversationRequired, total=False):
     provider: Literal["openai", "ollama"]
     workspace: str
+    inspectTools: bool
     approvedWeb: bool
     title: str
     model: str
@@ -504,6 +548,7 @@ class _UpdateConversationRequired(TypedDict):
 
 
 class UpdateConversation(_UpdateConversationRequired, total=False):
+    inspectTools: bool
     approvedWeb: bool
     title: str
     model: str
@@ -537,6 +582,7 @@ class Conversation(_ConversationRequired, total=False):
     model: str
     effort: str
     contextWindow: int
+    inspectTools: bool
     approvedWeb: bool
 
 
@@ -671,6 +717,7 @@ class Messages(TypedDict):
 
 
 class ConversationChanges(TypedDict, total=False):
+    inspectTools: bool
     approvedWeb: bool
     title: str
     model: str

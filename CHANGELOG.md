@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add on-demand search results and opt-in tool inspection via `GET /v1/runs/{id}/activity` and the Python and TypeScript SDKs.
+
 - Fix missing search results for Codex clients that consume only the structured MCP response. Include titles, links and available snippets, publishers and dates. Filter unrelated results and fall back to other approved engines, including DuckDuckGo.
 - Support explicit conversation-level `approvedWeb` preferences and single-message overrides. Report web mode and redacted tool activity in runs, streams and history.
 - Add per-turn [approved web access](docs/developer-guide.md#approved-web-access) for OpenAI and Ollama, including a public search MCP tool and a restricted Codex command proxy.

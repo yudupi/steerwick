@@ -280,6 +280,9 @@ export class SteerwickClient {
     const started = await this.startRun(body)
     return this.wait(started.id, signal)
   }
+  async getRunActivity(id: string, signal?: AbortSignal) {
+    return unpack(await this.api.GET('/v1/runs/{id}/activity', { params: { path: { id } }, signal }))
+  }
   async getRun(id: string, signal?: AbortSignal) {
     return unpack(await this.api.GET('/v1/runs/{id}', { params: { path: { id } }, signal }))
   }

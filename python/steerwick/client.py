@@ -266,6 +266,9 @@ class SteerwickClient:
     def list_runs(self) -> list[api.Run]:
         return self._call("listRuns")["runs"]
 
+    def get_run_activity(self, run_id: str) -> api.RunActivity:
+        return self._call("getRunActivity", id=run_id)
+
     def get_run(self, run_id: str) -> api.Run:
         return self._call("getRun", id=run_id)
 

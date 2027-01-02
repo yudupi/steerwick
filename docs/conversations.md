@@ -263,6 +263,7 @@ Use `409 CONVERSATION_MANAGED` as a signal to return to the chat's API. Raw cont
 ## Retention and deletion
 
 - `STEERWICK_HISTORY_DAYS` defaults to 30. A chat's idle expiry starts at creation and resets after a terminal run. Reading and renaming do not extend it. Check `expiresAt`. Old runs and transcript bodies can age out independently in a chat still in use.
+- [Run inspection](developer-guide.md#inspect-run-activity) is an additional opt-in. Saving a transcript alone does not save command details. Combining it with `inspectTools: true` retains bounded activity for future runs. Disabling inspection or switching to metadata clears saved activity.
 - Titles can contain up to 120 characters. Keep them nonsensitive. An app can hold up to 500 chats and 50,000 message records, with room reserved for in-flight work. Delete unused history if the server reports a capacity limit.
 - Steerwick retains at most 256 KiB of UTF-8 text per message, 8 MiB per transcript and 64 MiB of transcript text per app. Exceeding text capacity can leave a truncated or missing display body. Transcript limits do not define model context length.
 - To remove saved display text while keeping the chat, PATCH the idle chat with `historyMode: "metadata"` and its current `expectedRevision`. This purges saved bodies. Re-enabling transcript mode affects future entries only. Setting `STEERWICK_TRANSCRIPTS=0` prevents new transcript storage without deleting existing records.

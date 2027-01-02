@@ -419,6 +419,7 @@ export function build({ runs, token, instance, access, corsOrigins = '' }) {
         req.principal,
         await runs.get(req.params.id, req.principal).requests.respond(req.params.requestId, req.body),
       ),
+    getRunActivity: (req) => runs.getActivity(req.params.id, req.principal),
     getRun: (req) => runs.get(req.params.id, req.principal).info,
     steerRun: async (req) => {
       const info = await runs.get(req.params.id, req.principal).steer(req.body)
@@ -476,6 +477,7 @@ export function build({ runs, token, instance, access, corsOrigins = '' }) {
           scope: op['x-required-scope'],
           readManaged: [
             'getRun',
+            'getRunActivity',
             'listEvents',
             'streamEvents',
             'listRequests',

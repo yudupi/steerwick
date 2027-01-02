@@ -155,6 +155,28 @@ Other approved hosts are available to proxy-aware commands such as `curl -fsSL -
 
 Queries and data sent to approved hosts leave the computer even with local inference. The host list is included in the turn context. Use public hostnames and avoid sensitive content. The [Codex network proxy](https://developers.openai.com/codex/permissions/) limits sandboxed commands. External MCP servers, plugins, hooks and provider-side tools have independent permissions. This setting is separate from browser CORS, generated-app previews and file permissions. Run `npm run check:isolation` after CLI changes.
 
+## Inspect run activity
+
+Check `features.runActivity` before displaying inspection controls. The app must own the run and hold both `runs:read` and `conversations:read`. Managed OpenAI runs require the original account. Use the run ID from the send response.
+
+| Interface | Read the current snapshot |
+| --- | --- |
+| REST | `GET /v1/runs/{id}/activity` |
+| Python | `client.get_run_activity(run_id)` |
+| TypeScript | `await client.getRunActivity(runId)` |
+
+For a managed conversation, ask before enabling tool inspection. Pass `inspectTools: true` at creation or PATCH the idle conversation using its latest revision. For example, this request enables inspection for future turns on a metadata-only chat.
+
+```json
+{ "expectedRevision": 3, "inspectTools": true }
+```
+
+- **Sources** appear in `calls[].sources` when Steerwick approved search returns results. They include clickable HTTP(S) links, titles and available descriptions, publishers and dates. A result was returned to the model. It may never have been opened or cited. Provider-native tools may omit results entirely.
+- **Inspection** adds the observed shell command, working directory, tool names, arguments, file changes and available text output, duration and exit code. Refresh while the view is open. Output appears on completion. This describes reported Codex actions and cannot establish all operating system activity. Approval answers and private reasoning are excluded.
+- **Storage** defaults to memory for recent runs. Only managed conversations with inspection and transcript history enabled save detailed activity after completion. `retention` is `memory`, `transcript` or `unavailable`. Inspecting a run cannot recover previously discarded details. Disabling inspection or switching to metadata purges saved activity. Deletion and history expiry apply. A server with transcripts disabled does not read or write saved snapshots.
+- **Limits** keep up to 64 calls within 128 KiB per snapshot, with up to 8,192 characters of command, argument or output text per field. `truncated` flags omitted calls. Oversized fields include a truncation marker. Saved snapshots have a separate 16 MiB per-app budget. Older ones are evicted first.
+- **Privacy** matters even on a local computer. Output can include private files, tokens and personal information. Common secret patterns are masked on a best-effort basis. Render text literally and never execute a returned command or automatically fetch a link. These details stay out of the JSONL activity logs, SSE and ordinary run summaries.
+
 ## Browser access
 
 A page at `http://localhost:8000` and an API at `http://127.0.0.1:8787` have different origins. For a trusted local development page, start Steerwick with the exact origins you use. Stop an existing service first and keep your usual workspace, sandbox and approval variables when restarting.

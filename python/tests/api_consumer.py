@@ -34,6 +34,7 @@ assert run["workspace"] == access["workspace"] and run["sandbox"] == "read-only"
 rid = run["id"]
 assert client.start_run(body, idempotency_key="first")["id"] == rid
 assert client.get_run(rid)["pendingRequests"] == 1
+assert client.get_run_activity(rid)["calls"] == []
 assert client.wait(rid, timeout=2)["pendingRequests"]
 pending = client.list_requests(rid)[0]
 assert client.respond_to_request(rid, pending["id"], {"decision": "decline"})["pendingRequests"] == 0
